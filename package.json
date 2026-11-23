@@ -1,0 +1,11 @@
+{
+  "name": "obsidian-auto-note-mover-plus",
+  "version": "1.1.1",
+  "private": true,
+  "description": "Auto Note Mover Plus \u2014 plain-JS Obsidian plugin (no build step, no dependencies).",
+  "scripts": {
+    "build": "node --check main.js && node scripts/check-release.mjs",
+    "test": "node tests/e2e/suggest-layering.e2e.mjs"
+  },
+  "license": "MIT"
+}

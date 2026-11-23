@@ -605,71 +605,175 @@ class PreviewModal extends Modal {
     bar.createEl('button', { text: 'Cancel' }).onclick = () => this.close();
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeSuggest(); this.contentEl.empty(); }
 }
 
 /* ------------------------------------------------------------------ */
 /* Input suggestions (folder / tag) — dependency-free                 */
 /* ------------------------------------------------------------------ */
 
+/** The one suggestion list on screen, across every input and window. */
+let activeSuggest = null;
+
 /**
  * Attaches an Obsidian-styled suggestion list to a text input. Upstream Auto
  * Note Mover depends on @popperjs/core for this; here the list is positioned
  * from the input's rect and reuses Obsidian's own classes so it looks native.
+ *
+ * Layering rules (each one fixed a field bug):
+ * - The list lives in the input's OWN document. Settings can open in a popout
+ *   window (`settingsPopoutWindow`); a list on the main window's body rendered
+ *   behind the settings window, out of reach.
+ * - Inside a modal it mounts in that modal's container, so it paints above the
+ *   modal it serves and is removed with it.
+ * - It exists only while open: nothing is pre-created, nothing leaks per render.
+ * - At most one is open at a time.
+ * - It opens on a click or typing, never on focus — Obsidian focuses the first
+ *   input of a new dialog, which popped the list open over the dialog.
+ * - A pick happens on `click`, not `mousedown`: hiding the list on mousedown let
+ *   the click land on whatever was underneath and press that button too.
  */
-function attachSuggest(inputEl, source, onPick) {
-  if (!inputEl) return;
-  const wrap = document.createElement('div');
-  wrap.className = 'suggestion-container anm-suggest';
-  const list = document.createElement('div');
-  list.className = 'suggestion';
-  wrap.appendChild(list);
-  wrap.style.position = 'fixed';
-  wrap.style.display = 'none';
-  wrap.style.zIndex = '1000';
-  document.body.appendChild(wrap);
+function attachSuggest(inputEl, source, onPick, app) {
+  if (!inputEl) return null;
 
+  let wrap = null;        // the list; exists only while open
   let items = [];
+  let selected = 0;
+  let observer = null;
+  let keyWin = null;      // window holding our capture-phase key listener
+  let scope = null;       // Obsidian key scope pushed while open
+
+  const doc = () => inputEl.ownerDocument || document;
+  const win = () => doc().defaultView || window;
 
   const close = () => {
-    wrap.style.display = 'none';
+    if (scope) { try { app.keymap.popScope(scope); } catch (e) { /* already gone */ } scope = null; }
+    if (keyWin) { keyWin.removeEventListener('keydown', onKey, true); keyWin = null; }
+    if (observer) { observer.disconnect(); observer = null; }
+    if (wrap) { wrap.remove(); wrap = null; }
     items = [];
+    if (activeSuggest === handle) activeSuggest = null;
   };
 
   const place = () => {
+    if (!wrap) return;
     const r = inputEl.getBoundingClientRect();
     wrap.style.left = r.left + 'px';
     wrap.style.top = r.bottom + 2 + 'px';
     wrap.style.width = r.width + 'px';
+    // A transformed ancestor (a modal mid-animation) re-bases `position: fixed`;
+    // measure where the list actually landed and correct by the difference.
+    const got = wrap.getBoundingClientRect();
+    const dx = got.left - r.left;
+    const dy = got.top - (r.bottom + 2);
+    if (Math.abs(dx) > 1) wrap.style.left = r.left - dx + 'px';
+    if (Math.abs(dy) > 1) wrap.style.top = r.bottom + 2 - dy + 'px';
   };
 
+  const highlight = (i) => {
+    if (!wrap) return;
+    const els = wrap.querySelectorAll('.suggestion-item');
+    selected = Math.max(0, Math.min(i, els.length - 1));
+    els.forEach((el, n) => el.classList.toggle('is-selected', n === selected));
+    if (els[selected] && els[selected].scrollIntoView) els[selected].scrollIntoView({ block: 'nearest' });
+  };
+
+  const pick = (value) => {
+    close();
+    inputEl.value = value;
+    const Ev = win().Event || Event;
+    inputEl.dispatchEvent(new Ev('input', { bubbles: true }));
+    onPick(value);
+  };
+
+  // While the list is open it owns Escape / arrows / Enter. Obsidian's dialog
+  // handles Escape in its key scope before the field sees the event, so a
+  // field-level listener let one Escape close the list AND the dialog. The list
+  // pushes its own scope on top (what Obsidian's built-in suggesters do), with
+  // a capture-phase window listener as the fallback when no app is given.
+  function onKey(ev) {
+    if (!wrap || doc().activeElement !== inputEl) return;
+    const stop = () => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
+    if (ev.key === 'Escape') { stop(); close(); }
+    else if (ev.key === 'ArrowDown') { stop(); highlight(selected + 1); }
+    else if (ev.key === 'ArrowUp') { stop(); highlight(selected - 1); }
+    else if (ev.key === 'Enter' && items[selected] !== undefined) { stop(); pick(items[selected]); }
+  }
+
   const open = () => {
+    if (!inputEl.isConnected) return close();
     const q = inputEl.value.trim().toLowerCase();
     items = source()
       .filter((v) => !q || v.toLowerCase().includes(q))
       .slice(0, 50);
     if (!items.length) return close();
-    list.empty();
-    for (const value of items) {
-      const el = list.createDiv({ cls: 'suggestion-item', text: value });
-      el.addEventListener('mousedown', (ev) => {
-        ev.preventDefault();
-        inputEl.value = value;
-        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-        onPick(value);
-        close();
-      });
+
+    if (activeSuggest && activeSuggest !== handle) activeSuggest.close();
+    activeSuggest = handle;
+
+    const d = doc();
+    if (!wrap) {
+      wrap = d.createElement('div');
+      wrap.className = 'suggestion-container anm-suggest';
+      wrap.style.position = 'fixed';
+      wrap.style.zIndex = 'var(--layer-menu, 65)';
+      // Keep the input focused while the pointer is on the list.
+      wrap.addEventListener('mousedown', (ev) => ev.preventDefault());
+      const host = (inputEl.closest && inputEl.closest('.modal-container')) || d.body;
+      host.appendChild(wrap);
+      // Close when the input leaves the page (a dialog re-render empties it,
+      // and a removed element never fires blur).
+      const MO = win().MutationObserver || MutationObserver;
+      observer = new MO(() => { if (!inputEl.isConnected) close(); });
+      observer.observe(d.body, { childList: true, subtree: true });
+      keyWin = win();
+      keyWin.addEventListener('keydown', onKey, true);
+      if (app && app.keymap && obsidian.Scope) {
+        scope = new obsidian.Scope(app.keymap.scope || app.scope);
+        const own = (fn) => () => { fn(); return false; };
+        scope.register([], 'Escape', own(() => close()));
+        scope.register([], 'ArrowDown', own(() => highlight(selected + 1)));
+        scope.register([], 'ArrowUp', own(() => highlight(selected - 1)));
+        scope.register([], 'Enter', own(() => { if (items[selected] !== undefined) pick(items[selected]); }));
+        app.keymap.pushScope(scope);
+      }
     }
+    wrap.textContent = '';
+    const list = d.createElement('div');
+    list.className = 'suggestion';
+    wrap.appendChild(list);
+    items.forEach((value, i) => {
+      const el = d.createElement('div');
+      el.className = 'suggestion-item';
+      el.textContent = value;
+      el.addEventListener('mousemove', () => highlight(i));
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        pick(value);
+      });
+      list.appendChild(el);
+    });
     place();
-    wrap.style.display = 'block';
+    highlight(0);
   };
 
+  const handle = { close, open, isOpen: () => !!wrap, el: () => wrap };
+
   inputEl.addEventListener('input', open);
-  inputEl.addEventListener('focus', open);
-  inputEl.addEventListener('blur', () => setTimeout(close, 120));
+  inputEl.addEventListener('click', open);
+  inputEl.addEventListener('blur', () => setTimeout(() => {
+    if (doc().activeElement !== inputEl) close();
+  }, 150));
   inputEl.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') close();
+    if (!wrap && ev.key === 'ArrowDown') { open(); ev.preventDefault(); }
   });
+  return handle;
+}
+
+/** Closes any open suggestion list (used before a dialog re-renders or closes). */
+function closeSuggest() {
+  if (activeSuggest) activeSuggest.close();
 }
 
 const vaultFolders = (app) => () =>
@@ -700,8 +804,14 @@ function arrayMove(array, fromIndex, toIndex) {
 class AnmSettingTab extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
 
+  hide() {
+    closeSuggest();
+    if (super.hide) super.hide();
+  }
+
   display() {
     const { containerEl } = this;
+    closeSuggest();
     containerEl.empty();
     containerEl.addClass('anm-settings');
     this.containerEl.empty();
@@ -846,7 +956,7 @@ class AnmSettingTab extends PluginSettingTab {
           attachSuggest(cb.inputEl, vaultFolders(this.app), (picked) => {
             settings[index].folder = picked;
             this.plugin.saveSettings();
-          });
+          }, this.app);
         })
         .addSearch((cb) => {
           cb.setPlaceholder('Tag')
@@ -870,7 +980,7 @@ class AnmSettingTab extends PluginSettingTab {
           attachSuggest(cb.inputEl, vaultTags(this.app), (picked) => {
             settings[index].tag = s.use_regex_to_check_for_tags ? picked : picked.trim();
             this.plugin.saveSettings();
-          });
+          }, this.app);
         })
         .addSearch((cb) => {
           cb.setPlaceholder('Title by regex')
@@ -966,7 +1076,7 @@ class AnmSettingTab extends PluginSettingTab {
           attachSuggest(cb.inputEl, vaultFolders(this.app), (picked) => {
             s.excluded_folder[index] = { folder: picked };
             this.plugin.saveSettings();
-          });
+          }, this.app);
         })
         .addExtraButton((cb) => cb.setIcon('chevron-up').setTooltip('Move up').onClick(async () => {
           arrayMove(s.excluded_folder, index, index - 1);
@@ -1176,6 +1286,7 @@ class RuleEditorModal extends Modal {
 
   render() {
     const { contentEl } = this;
+    closeSuggest();
     contentEl.empty();
     contentEl.addClass('anm-sheet');
     contentEl.createEl('h2', { text: 'Rule' });
@@ -1194,7 +1305,7 @@ class RuleEditorModal extends Modal {
         attachSuggest(cb.inputEl, vaultFolders(this.app), (picked) => {
           this.folder = picked;
           this.render();
-        });
+        }, this.app);
       });
 
     // Matches all/any
@@ -1334,7 +1445,7 @@ class RuleEditorModal extends Modal {
     if (this.onDone) this.onDone();
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeSuggest(); this.contentEl.empty(); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1423,6 +1534,9 @@ class PropertyEditorModal extends Modal {
       .addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
   }
 
+  /** Re-draw after the key or a seen value changes (operators follow the key's type). */
+  render() { this.onOpen(); }
+
   refresh() {
     if (!this.countEl) return;
     const probe = { folder: '_', when: [{ ...this.cond }] };
@@ -1430,7 +1544,7 @@ class PropertyEditorModal extends Modal {
     this.countEl.setText(n === 1 ? '1 note matches this condition.' : `${n} notes match this condition.`);
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeSuggest(); this.contentEl.empty(); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1559,12 +1673,12 @@ class ConditionModal extends Modal {
       .addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() { closeSuggest(); this.contentEl.empty(); }
 }
 
 // Test seam: the settings tab and condition editor are exercised headlessly.
 AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEditorModal,
-  PropertyEditorModal, attachSuggest, arrayMove, pillConds, pillBlockers, pillText,
+  PropertyEditorModal, attachSuggest, closeSuggest, arrayMove, pillConds, pillBlockers, pillText,
   ruleConditions, applyRuleShape, collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, checkCondition, ruleMatches, firstMatch, eqValues,

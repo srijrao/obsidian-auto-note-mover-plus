@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.1 — folder list in the right window, one thing per press
+
+- **The folder/tag list now opens in the same window as its field.** With Settings in its
+  own window (`settingsPopoutWindow`, on in this vault), the list was drawn on the *main*
+  window's page — behind Settings, out of reach — so a folder could not be chosen. It now
+  mounts inside the dialog it serves and is the topmost element there.
+- **One press, one thing.** Opening a rule no longer pops the folder list open by itself
+  (it opened on focus, and Obsidian focuses a new dialog's first field); it opens on a click,
+  typing, or ↓. Picking an item happens on `click`, so the click no longer falls through and
+  presses the button beneath the list. Only one list is open at a time, and none is left
+  behind after a dialog re-renders or closes (the old code pre-created a hidden list per
+  field per render, which piled up on the main page).
+- **Escape closes only the list**, not the dialog behind it, via an Obsidian key scope;
+  ↑/↓/Enter pick from the list.
+- **Property editor:** choosing a key or a seen value no longer throws (`render` was
+  missing), so the operator list now follows the chosen key as intended.
+- **Test:** `npm test` runs `tests/e2e/suggest-layering.e2e.mjs` against a real Obsidian
+  under Xvfb, in both Settings layouts — 55 checks; 10 fail on 1.1.0.
 ## 1.1.0 — rules as pills, properties from the vault
 
 - **Rule layout switch** (Settings → Rule layout): *Pills* or *Classic rows*. Classic is

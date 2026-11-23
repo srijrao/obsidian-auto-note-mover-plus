@@ -148,6 +148,19 @@ Plain JavaScript, no build step. `main.js` is the source and the artifact; `mani
 declares `main.js` as the entry point. The rule engine is exported for tests as
 `module.exports._engine`.
 
+```bash
+npm run build   # syntax-check main.js; manifest, versions.json and package.json agree
+npm test        # real-Obsidian UI test (below)
+```
+
+`tests/e2e/suggest-layering.e2e.mjs` launches a real Obsidian under Xvfb on a throwaway
+vault and drives it with real mouse clicks over the DevTools protocol, once with Settings in
+a popout window and once in the main window. It fails if a folder/tag list opens in a
+different window from its field, is not the topmost element where it is drawn, opens by
+itself when a dialog opens, lets a click fall through to a button beneath it, or is left
+behind after a dialog re-renders or closes. Needs `Xvfb` and an Obsidian binary
+(`OBSIDIAN_BIN`); no npm dependencies.
+
 ## Credits and license
 
 Forked from [Auto Note Mover](https://github.com/farux/obsidian-auto-note-mover) by faru
