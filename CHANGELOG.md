@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2 — changing a setting no longer jumps to the top
+
+- Every change (a toggle, move up/down, delete, adding a rule or excluded folder) redraws the
+  settings pane, and emptying it reset the scroll to the top. The redraw now keeps the pane's
+  scroll position; the rule and property dialogs keep theirs the same way.
+- **Test:** the real-Obsidian suite now scrolls down and makes those changes with real clicks
+  in both Settings layouts — 71 checks; the 12 scroll checks all fail on 1.1.1 (offset → 0).
 ## 1.1.1 — folder list in the right window, one thing per press
 
 - **The folder/tag list now opens in the same window as its field.** With Settings in its

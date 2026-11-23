@@ -771,6 +771,32 @@ function attachSuggest(inputEl, source, onPick, app) {
   return handle;
 }
 
+/** The element that actually scrolls `el` (itself or the nearest scrolling ancestor). */
+function scrollHost(el) {
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const view = (n.ownerDocument && n.ownerDocument.defaultView) || window;
+    const oy = view.getComputedStyle ? view.getComputedStyle(n).overflowY : '';
+    if (oy === 'auto' || oy === 'scroll') return n;
+  }
+  return null;
+}
+
+/**
+ * Re-draws `el` via `draw()` without moving the reader. Settings and dialogs are
+ * redrawn wholesale after every change; emptying them clamps the scroll offset to
+ * 0, which read as "jumps to the top whenever I change something".
+ */
+function keepScroll(el, draw) {
+  const host = scrollHost(el);
+  const top = host ? host.scrollTop : 0;
+  draw();
+  if (!host || !top) return;
+  host.scrollTop = top;
+  const view = (host.ownerDocument && host.ownerDocument.defaultView) || window;
+  // Late layout (fonts, icons) can re-clamp it once more; restore after the next frame.
+  if (view.requestAnimationFrame) view.requestAnimationFrame(() => { if (host.isConnected) host.scrollTop = top; });
+}
+
 /** Closes any open suggestion list (used before a dialog re-renders or closes). */
 function closeSuggest() {
   if (activeSuggest) activeSuggest.close();
@@ -812,10 +838,11 @@ class AnmSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     closeSuggest();
-    containerEl.empty();
-    containerEl.addClass('anm-settings');
-    this.containerEl.empty();
-    this.add_auto_note_mover_setting();
+    keepScroll(containerEl, () => {
+      containerEl.empty();
+      containerEl.addClass('anm-settings');
+      this.add_auto_note_mover_setting();
+    });
   }
 
   add_auto_note_mover_setting() {
@@ -1285,6 +1312,10 @@ class RuleEditorModal extends Modal {
   }
 
   render() {
+    keepScroll(this.contentEl, () => this.draw());
+  }
+
+  draw() {
     const { contentEl } = this;
     closeSuggest();
     contentEl.empty();
@@ -1535,7 +1566,7 @@ class PropertyEditorModal extends Modal {
   }
 
   /** Re-draw after the key or a seen value changes (operators follow the key's type). */
-  render() { this.onOpen(); }
+  render() { keepScroll(this.contentEl, () => this.onOpen()); }
 
   refresh() {
     if (!this.countEl) return;
@@ -1678,7 +1709,7 @@ class ConditionModal extends Modal {
 
 // Test seam: the settings tab and condition editor are exercised headlessly.
 AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEditorModal,
-  PropertyEditorModal, attachSuggest, closeSuggest, arrayMove, pillConds, pillBlockers, pillText,
+  PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, pillConds, pillBlockers, pillText,
   ruleConditions, applyRuleShape, collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, checkCondition, ruleMatches, firstMatch, eqValues,

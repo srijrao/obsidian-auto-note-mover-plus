@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Real-Obsidian regression test for the folder/tag suggestion list and the dialogs.
+// Real-Obsidian regression test for the folder/tag suggestion list, the dialogs, and scroll.
 //
 // Drives a real Obsidian (Electron) under Xvfb over CDP, with real mouse clicks, on a
 // throwaway vault. Runs every scenario twice: Settings as a popout window (the
@@ -12,6 +12,7 @@
 //   - one press opens exactly one thing; picking a suggestion never clicks what is beneath
 //   - re-rendering / closing a dialog leaves no list behind, visible or hidden
 //   - the property editor's key dropdown re-draws without throwing
+//   - changing a setting / a rule never scrolls the pane back to the top
 //
 // Env: OBSIDIAN_BIN (default: the extracted AppImage in jev-gui-sandbox), PLUGIN_SRC (dir with
 // main.js/manifest.json/styles.css; default: this repo), CDP_PORT, KEEP=1 (keep the scratch vault).
@@ -61,6 +62,8 @@ fs.writeFileSync(path.join(pluginDir, 'data.json'), JSON.stringify({
     { folder: 'Archive', property: 'status', op: 'equals', value: 'done' },
     { folder: 'Projects/Alpha', tag: '#alpha' },
     { folder: 'Reference', pattern: '^ref' },
+    // Padding rules: the settings pane must scroll in both window sizes for the scroll checks.
+    ...Array.from({ length: 12 }, (_, i) => ({ folder: `Projects/Beta`, tag: `#pad${i}` })),
   ],
   excluded_folder: [{ folder: 'Journal' }],
 }));
@@ -142,6 +145,18 @@ window.__anm = {
   buttonIn(scopeSel, text) {
     const scope = this.last(scopeSel); if (!scope) return null;
     return [...scope.querySelectorAll('button')].find((b) => b.textContent.trim() === text && this.visible(b)) || null;
+  },
+  scroller(el) {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const oy = n.ownerDocument.defaultView.getComputedStyle(n).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && n.scrollHeight > n.clientHeight + 4) return n;
+    }
+    return null;
+  },
+  settingsScroller() { return this.scroller(this.sdoc().querySelector('.anm-settings')); },
+  sheetScroller() { const m = this.modals().pop(); return m && this.scroller(m.querySelector('.anm-sheet')); },
+  settingByName(name) {
+    return [...this.sdoc().querySelectorAll('.anm-settings .setting-item')].find((it) => (it.querySelector('.setting-item-name') || {}).textContent === name) || null;
   },
   snapshot() {
     const sg = this.suggests();
@@ -289,6 +304,46 @@ async function scenario(popout) {
   s = await snap();
   check(s.visible <= 1 && s.total <= 1, 'moving to another field never leaves two lists open', s);
   await main.evaluate(`(() => { const p = app.plugins.plugins['auto-note-mover-plus']; p.settings.rule_ui = 'pills'; return true; })()`);
+
+  // 10. Changing a setting keeps the reader where they were (no jump to the top).
+  await main.evaluate(`(() => { app.setting.openTabById('auto-note-mover-plus'); return true; })()`);
+  await sleep(600);
+  const scrollTop = () => main.evaluate(`(() => { const h = __anm.settingsScroller(); return h ? Math.round(h.scrollTop) : null; })()`);
+  // Largest offset the pane allows now: a shorter page legitimately clamps the scroll, by no more than it shrank.
+  const maxTop = () => main.evaluate(`(() => { const h = __anm.settingsScroller(); return h ? Math.round(h.scrollHeight - h.clientHeight) : null; })()`);
+  const scrollable = await main.evaluate(`!!__anm.settingsScroller()`);
+  check(scrollable, 'the settings pane scrolls (precondition for the jump checks)');
+  const keepsPlace = async (what, targetExpr) => {
+    // Bring the control to the middle of the pane, then click it for real.
+    r = await rectOf(targetExpr);
+    const before = await scrollTop();
+    await ui.click(r.x, r.y); await sleep(600);
+    const after = await scrollTop();
+    const expected = Math.min(before, await maxTop());
+    check(before > 50 && after !== null && Math.abs(after - expected) <= 2, `${what}: the pane stays where it was`, { before, after, expected });
+  };
+  await keepsPlace('flipping a toggle', `__anm.settingByName('Use regular expressions to check for excluded folder').querySelector('.checkbox-container')`);
+  await keepsPlace('flipping it back', `__anm.settingByName('Use regular expressions to check for excluded folder').querySelector('.checkbox-container')`);
+  await keepsPlace('moving a rule down', `[...__anm.sdoc().querySelectorAll('.anm-settings .clickable-icon[aria-label="Move down"]')][8]`);
+  await keepsPlace('adding an excluded folder', `__anm.settingByName('Add Excluded Folder').querySelector('button')`);
+  await keepsPlace('deleting that excluded folder', `[...__anm.sdoc().querySelectorAll('.anm-settings .clickable-icon[aria-label="Delete"]')].pop()`);
+
+  // 11. Same inside the rule dialog: adding a condition keeps the dialog's scroll.
+  r = await rectOf(`__anm.sdoc().querySelector('.anm-pill-folder')`);
+  await ui.click(r.x, r.y); await sleep(700);
+  for (let i = 0; i < 12 && !(await main.evaluate(`!!__anm.sheetScroller()`)); i++) {
+    await main.evaluate(`(() => { __anm.buttonIn('.anm-sheet', '+ Tag').click(); return true; })()`);
+    await sleep(150);
+  }
+  const sheetTop = () => main.evaluate(`(() => { const h = __anm.sheetScroller(); return h ? Math.round(h.scrollTop) : null; })()`);
+  check(await main.evaluate(`!!__anm.sheetScroller()`), 'the rule dialog scrolls (precondition)');
+  r = await rectOf(`[...__anm.last('.anm-sheet').querySelectorAll('button')].filter((b) => b.textContent.trim() === '+ Title').pop()`);
+  const sBefore = await sheetTop();
+  await ui.click(r.x, r.y); await sleep(600);
+  const sAfter = await sheetTop();
+  check(sBefore > 50 && sAfter !== null && Math.abs(sAfter - sBefore) <= 2, 'adding a blocker in the rule dialog keeps its scroll', { sBefore, sAfter });
+  r = await rectOf(`[...__anm.modals().pop().querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`);
+  await ui.click(r.x, r.y); await sleep(500);
 
   await main.evaluate(`(() => { app.setting.close(); return true; })()`);
   await sleep(600);
