@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.3 — Automatic mode moves notes again
+
+- **Automatic mode waited about 33 minutes instead of 2 seconds.** The settle delay is in
+  milliseconds, but it was read through the date-condition duration parser, which treats a
+  bare number as seconds: `2000` became 2,000 s. Every edit restarted that clock, so a note
+  being worked on never moved, and on a phone the app was closed long before it fired. The
+  delay is now read as milliseconds (`3s` / `1min` still work); a blank per-rule delay
+  inherits the global one.
+- Changing the trigger in Settings now updates the `[A]`/`[M]` status-bar indicator at once.
+- **Test:** `tests/e2e/auto-mode.e2e.mjs` drives a real Obsidian in Automatic mode — create,
+  edit, typing in the editor, a change written to disk, rename, and Manual staying put;
+  10 checks, 7 fail on 1.1.2.
 ## 1.1.2 — changing a setting no longer jumps to the top
 
 - Every change (a toggle, move up/down, delete, adding a rule or excluded folder) redraws the

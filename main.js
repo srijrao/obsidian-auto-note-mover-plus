@@ -1,5 +1,5 @@
 /*
- * Auto Note Mover Plus (v1.0.0)
+ * Auto Note Mover Plus
  *
  * A fork of faru's Auto Note Mover v1.2.0 (MIT, https://github.com/farux/obsidian-auto-note-mover). The original semantics are
  * preserved exactly, because they are what this vault is already filed by:
@@ -81,6 +81,19 @@ function parseDurationMs(value) {
   const factor = { ms: 1, s: 1000, min: 60000, m: 60000, h: 3600000, d: 86400000,
     w: 604800000, mo: 2629800000, y: 31557600000 }[unit];
   return factor ? sign * n * factor : null;
+}
+
+/**
+ * The settle delay is MILLISECONDS (the settings text says so). A bare number or a
+ * digits-only string is ms; a string with a unit ("3s", "1min") goes through
+ * parseDurationMs. Never route a bare number through parseDurationMs: it reads
+ * numbers as seconds, which turned the 2000 default into a 33-minute wait.
+ */
+function settleWaitMs(raw) {
+  if (typeof raw === 'number' && isFinite(raw)) return Math.max(0, raw);
+  if (typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw.trim())) return Number(raw.trim());
+  const ms = parseDurationMs(raw);
+  return ms === null ? 2000 : Math.max(0, ms);
 }
 
 function parseWhenMs(value, nowMs) {
@@ -427,9 +440,8 @@ class AutoNoteMoverPlugin extends Plugin {
 
     const ctx = this.context(file);
     const rule = ctx ? firstMatch(this.settings.folder_tag_pattern, ctx) : null;
-    const raw = rule && rule.settle !== undefined ? rule.settle : this.settings.settle_ms;
-    const ms = parseDurationMs(raw);
-    const wait = Math.max(0, ms === null ? 2000 : ms);
+    const raw = rule && rule.settle !== undefined && rule.settle !== '' ? rule.settle : this.settings.settle_ms;
+    const wait = settleWaitMs(raw);
 
     const timer = setTimeout(() => {
       this.pending.delete(file.path);
@@ -873,6 +885,7 @@ class AnmSettingTab extends PluginSettingTab {
         .onChange(async (value) => {
           s.trigger_auto_manual = value;
           await this.plugin.saveSettings();
+          this.plugin.renderStatus();
           this.display();
         }));
 
@@ -1712,7 +1725,7 @@ AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEdi
   PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, pillConds, pillBlockers, pillText,
   ruleConditions, applyRuleShape, collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
-  OPS, parseDateMs, parseDurationMs, parseWhenMs, checkCondition, ruleMatches, firstMatch, eqValues,
+  OPS, parseDateMs, parseDurationMs, parseWhenMs, settleWaitMs, checkCondition, ruleMatches, firstMatch, eqValues,
   whenOf, ruleConditions, applyRuleShape,
 };
 module.exports = AutoNoteMoverPlugin;
