@@ -376,6 +376,32 @@ test('the operator menu offers what the matcher can do for that key type', () =>
   assert.equal(U.opsForType('date').includes('older_than'), true);
 });
 
+test('cancelling the property editor leaves the condition as it was', () => {
+  // The dialog edited the rule's condition object directly, so Cancel kept the change and
+  // the rule sheet's Done then saved a condition the user had backed out of.
+  const { app } = makeApp({});
+  const p = makePlugin(app, {});
+  const cond = { kind: 'prop', property: 'status', op: 'equals', value: 'done' };
+  const m = new U.PropertyEditorModal(app, p, cond, null);
+  m.cond.property = 'status';
+  m.cond.op = 'not_equals';
+  m.cond.value = 'archived';
+  m.close();
+  assert.deepEqual(cond, { kind: 'prop', property: 'status', op: 'equals', value: 'done' },
+    'Cancel (close without apply) changes nothing');
+  m.apply();
+  assert.deepEqual(cond, { kind: 'prop', property: 'status', op: 'not_equals', value: 'archived' },
+    'Save writes the edit back');
+});
+
+test('nothing in the move path depends on which event fired', () => {
+  // schedule()/moveNow() took a `kind` ('created'/'modified'/'renamed'/'cmd'/'preview') that
+  // no code ever read; the note is re-decided from fresh metadata when the timer fires.
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'main.js'), 'utf8');
+  assert.equal(/moveNow\([^)]*,\s*(?:'|")(?:cmd|preview)/.test(src), false, 'no event-kind argument is passed');
+  assert.equal(/pending\.set\([^)]*kind/.test(src), false, 'pending holds a timer, not an unused kind');
+});
+
 /* -------------------------------------------------- decide / moveNow */
 
 test('a folder is read one way everywhere: no leading or trailing slashes', () => {
@@ -396,7 +422,7 @@ test('the folder a row shows is the folder the note is actually moved into', asy
   for (const folder of ['Archive', '/Archive/', 'A/B/', '']) {
     const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
       { folder_tag_pattern: [{ folder, tag: '#alpha' }] }, 'Inbox/a.md');
-    const row = await p.moveNow(file, 'cmd', false);
+    const row = await p.moveNow(file, false);
     const dir = E.trimSlashes(folder);
     assert.equal(row.toDir, dir, `toDir for ${JSON.stringify(folder)}`);
     assert.equal(row.to, dir || '(root)', `display for ${JSON.stringify(folder)}`);
@@ -409,7 +435,7 @@ test('the folder a row shows is the folder the note is actually moved into', asy
 test('an existing destination folder is not created again', async () => {
   const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
     { folder_tag_pattern: [{ folder: 'Archive', tag: '#alpha' }] }, 'Inbox/a.md', ['Archive']);
-  await p.moveNow(file, 'cmd', false);
+  await p.moveNow(file, false);
   assert.deepEqual(created, []);
   assert.deepEqual(moves, [{ from: 'Inbox/a.md', to: 'Archive/a.md' }]);
 });
@@ -419,7 +445,7 @@ test('a collision is detected on the same path the move would use', async () => 
     { 'Inbox/a.md': { tags: { '#alpha': 1 } }, 'Archive/a.md': {} },
     { folder_tag_pattern: [{ folder: '/Archive/', tag: '#alpha' }] }, 'Inbox/a.md');
   assert.equal(p.decide(file).reason, 'name collision in Archive');
-  assert.equal(await p.moveNow(file, 'cmd', false), null);
+  assert.equal(await p.moveNow(file, false), null);
   assert.deepEqual(moves, []);
 });
 
@@ -467,7 +493,7 @@ test('decide: excluded folders and AutoNoteMover: disable', () => {
 test('moveNow: creates the folder when missing and moves to the named path', async () => {
   const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { frontmatter: { status: 'done' } } },
     { folder_tag_pattern: [{ folder: 'Archive/2025', property: 'status', value: 'done' }] }, 'Inbox/a.md');
-  const row = await p.moveNow(file, 'cmd', false);
+  const row = await p.moveNow(file, false);
   assert.equal(row.to, 'Archive/2025');
   assert.deepEqual(created, ['Archive/2025']);
   assert.deepEqual(moves, [{ from: 'Inbox/a.md', to: 'Archive/2025/a.md' }]);
@@ -476,7 +502,7 @@ test('moveNow: creates the folder when missing and moves to the named path', asy
 test('moveNow: root destination, no folder is created', async () => {
   const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { frontmatter: {} } },
     { folder_tag_pattern: [{ folder: '', tag: '' }, { folder: '', property: 'file.folder', op: 'equals', value: 'Inbox' }] }, 'Inbox/a.md');
-  const row = await p.moveNow(file, 'cmd', false);
+  const row = await p.moveNow(file, false);
   assert.equal(row.to, '(root)');
   assert.deepEqual(created, []);
   assert.deepEqual(moves, [{ from: 'Inbox/a.md', to: 'a.md' }]);

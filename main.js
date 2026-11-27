@@ -486,19 +486,21 @@ class AutoNoteMoverPlugin extends Plugin {
     }
 
     const auto = () => String(this.settings.trigger_auto_manual) !== 'Manual';
-    const onEvent = () => (file) => {
+    // Which event fired (create / change / rename) never changed the outcome: the note is
+    // re-decided when the timer fires, from whatever its metadata says then.
+    const onEvent = (file) => {
       if (!auto()) return;
       this.schedule(file);
     };
 
     this.app.workspace.onLayoutReady(() => {
-      this.registerEvent(this.app.vault.on('create', onEvent('created')));
-      this.registerEvent(this.app.metadataCache.on('changed', onEvent('modified')));
+      this.registerEvent(this.app.vault.on('create', onEvent));
+      this.registerEvent(this.app.metadataCache.on('changed', onEvent));
       this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
         if (!auto()) return;
         // Original guard: a rename that keeps the filename is a MOVE, not a rename.
         if (oldPath.split('/').pop() === file.name) return;
-        this.schedule(file, 'renamed');
+        this.schedule(file);
       }));
     });
 
@@ -1617,21 +1619,19 @@ class PropertyEditorModal extends Modal {
   constructor(app, plugin, cond, onDone) {
     super(app);
     this.plugin = plugin;
-    this.cond = cond;
+    // Edit a copy. The dialog used to mutate the rule's condition on every keystroke, so
+    // Cancel left the edit in the draft and the rule sheet's Done then saved a condition
+    // the user had backed out of.
+    this.original = cond;
+    this.cond = { ...cond };
     this.onDone = onDone;
     this.keys = collectFrontmatter(app);
-    // Transaction boundary: onChange mutates this.cond in place (it is the working
-    // copy held by the rule editor), so Cancel must restore the fields as they were.
-    this.orig = {};
-    for (const k of ['property', 'op', 'value']) if (k in cond) this.orig[k] = cond[k];
   }
 
-  /** Restore the condition to its state when this modal opened. */
-  restoreCond() {
-    for (const k of ['property', 'op', 'value']) {
-      if (k in this.orig) this.cond[k] = this.orig[k];
-      else delete this.cond[k];
-    }
+  /** Write the edited copy back into the rule's condition. Only Save calls this. */
+  apply() {
+    for (const key of Object.keys(this.original)) delete this.original[key];
+    Object.assign(this.original, this.cond);
   }
 
   onOpen() {
@@ -1699,10 +1699,11 @@ class PropertyEditorModal extends Modal {
           new Notice('Choose a key first.');
           return;
         }
+        this.apply();
         if (this.onDone) this.onDone();
         this.close();
       }))
-      .addButton((b) => b.setButtonText('Cancel').onClick(() => { this.restoreCond(); this.close(); }));
+      .addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
   }
 
   /** Re-draw after the key or a seen value changes (operators follow the key's type). */

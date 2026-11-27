@@ -283,6 +283,27 @@ async function scenario(popout) {
   await ui.click(r.x, r.y); await sleep(500);
   s = await snap();
   check(s.modals === baseModals + 1 && s.top === 'Rule', 'Cancel closes only the property dialog', s);
+
+  // 8b. A cancelled property edit must not change the rule underneath it.
+  r = await rectOf(`[...__anm.last('.anm-sheet').querySelectorAll('.setting-item')].find((it) => (it.querySelector('.setting-item-name') || {}).textContent === 'status equals done')?.querySelector('button')`);
+  await ui.click(r.x, r.y); await sleep(700);
+  s = await snap();
+  check(s.top === 'Property', "Edit… opens the property dialog for that rule's own condition", s);
+  await main.evaluate(`(async () => {
+    const m = __anm.modals().pop(); const sel = m.querySelector('select');
+    sel.value = 'type'; sel.dispatchEvent(new sel.ownerDocument.defaultView.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 300));
+    return true;
+  })()`);
+  r = await rectOf(`[...__anm.modals().pop().querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`);
+  await ui.click(r.x, r.y); await sleep(500);
+  // Force the sheet to draw itself again from the rule, not from what is on screen.
+  r = await rectOf(`__anm.buttonIn('.anm-sheet', '+ Tag')`);
+  await ui.click(r.x, r.y); await sleep(500);
+  const names = await main.evaluate(`(() => { const m = __anm.last('.anm-sheet'); return m ? [...m.querySelectorAll('.setting-item-name')].map((n) => n.textContent) : null; })()`);
+  check(Array.isArray(names) && names.includes('status equals done') && !names.some((n) => /^type\b/.test(n)),
+    'cancelling the property dialog leaves the rule condition unchanged', names);
+
   r = await rectOf(`[...__anm.modals().pop().querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel')`);
   await ui.click(r.x, r.y); await sleep(500);
   s = await snap();

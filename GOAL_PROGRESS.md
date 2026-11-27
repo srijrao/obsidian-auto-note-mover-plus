@@ -81,6 +81,7 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | D7 | Export seam lists `ruleConditions`/`applyRuleShape` twice (`_ui` and `_engine`) | `1724-1730` | FIXED r1 (single `_engine`, `_ui` only UI) |
 | D8 | Key handling in `attachSuggest` twice: capture-phase window listener **and** an Obsidian `Scope` | `706-713` + `741-742` vs `743-751` | DEFERRED — needs e2e keyboard coverage; see task pool |
 | D9 | `hasCondition` was a fourth predicate for "does this rule have a condition": it ignored `when`, and its two call sites used yet another ad-hoc test | `1213` (old), guards at `1009/1033` | FIXED r3 |
+| D10 | An event `kind` ('created'/'modified'/'renamed'/'cmd'/'preview') threaded through `schedule` → `pending` → `moveNow` and never read | old `schedule(file, kind)`, `moveNow(file, kind, notify)`, `pending.set(path,{timer,kind})` | FIXED r7 (deleted) |
 
 ## 5. Convention-deviation inventory
 
@@ -106,7 +107,8 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | B6 | A hand-added field on a condition (`{kind:'tag', value, from:'v1.2'}`) was dropped when the rule was saved | unit test `a condition field this build does not know survives a save` | FIXED r3 |
 | B4 | auto-mode e2e check 8 is timing-flaky (startup index race) | baseline run vs 2 reruns | DEFERRED (test-side) |
 | B7 | An empty `weekday`/`month` value matched Monday/January: `''` is a prefix of every name | `node -e` probe: `weekday value ''` on 2026-11-23 (a Monday) → `[true,'']` | FIXED r6 |
-| B8 | The property editor labelled every `file.*` key as a date, so the operator menu offered `before/after/weekday/month` for `file.name` (hiding `contains`) and never offered it for `file.age`/`file.size`, where nothing date-shaped can match | `main.js:1530` old: `value.startsWith('file.') ? 'date' : 'text'`; `valuesFor` returns a number for `file.age` | FIXED r6 |
+| B8 | The property editor labelled every `file.*` key as a date, so the operator menu offered `before/after/weekday/month` for `file.name` (hiding `contains`) and never offered it for `file.age`/`file.size`, where nothing date-shaped can match | old `value.startsWith('file.') ? 'date' : 'text'`; `valuesFor` returns a number for `file.age` | FIXED r6 |
+| B9 | `PropertyEditorModal` mutated the rule's condition on every keystroke and `Cancel` did not restore it, so the sheet's Done saved an edit the user had cancelled | e2e step 8b on pre-fix code: `Edit…` → choose `type` → Cancel → redraw → row reads `type equals` | FIXED r7 |
 
 ## 7. Task pool
 

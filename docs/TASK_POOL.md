@@ -15,6 +15,10 @@ not touched by this run.
 | T6 | `describeCond` / `pillText` → one formatter | Two renderings of a condition (D5). | They render for different surfaces (monospace-ish label vs pill text); merging would merge different concepts. | REJECTED (prompt's "merging semantically different concepts") |
 | T7 | auto-mode e2e check 8 is timing-flaky | Startup index race: the assertion runs before the vault's first metadata pass settles on a loaded machine. | Test-side only; adding a settle/wait is a test fix, not architecture. | DEFERRED |
 
+| T17 | Per-rule settle is chosen by rule A, the destination by rule B | `schedule()` picks the first match to read `settle`, then `moveNow()` re-decides after the wait. If settings change during the quiet period, the delay came from one rule and the move from another. Re-arming the timer when the matched rule changes is a behaviour change (notes could wait longer). | PENDING-CONFIRMATION |
+| T18 | Preview is not an atomic plan | `plan()` builds rows, `moveNow()` re-decides on confirm, so a row can say `→ Archive` and the note land elsewhere (or be skipped) if rules changed while the dialog was open. Moving exactly what was shown weakens the collision re-check. | PENDING-CONFIRMATION |
+| T19 | `ConditionModal` cannot express a rule the sheet can, and vice versa | After D4/T2. | PENDING-CONFIRMATION |
+
 ## Done
 
 | # | Task | Round |
@@ -26,3 +30,4 @@ not touched by this run.
 | T12 | One tag reader `tagsOf` (D3), orphan CSS deleted (V7), docs stopped promising absent features (V2, V4, V5) | 4 |
 | T13 | `scripts/check-architecture.mjs` in `npm run build` (property 7) | 5 |
 | T15 | One key-type rule: `keyTypeOf`, dropdown from `FILE_PROPS`; empty weekday/month no longer matches Monday/January | 6 |
+| T16 | Property editor edits a copy, `apply()` on Save only; dead `kind` parameter removed end to end | 7 |
