@@ -108,6 +108,15 @@ check(await waitFor('Alpha/type-me.md', 10000), 'typing a matching tag in the ed
 
 fs.writeFileSync(path.join(vault, 'Inbox', 'disk-me.md'), '#alpha\n# disk me\n');
 check(await waitFor('Alpha/disk-me.md', 10000), 'a change written to disk (sync) moves the note');
+// Exemption keys (1.2.0): both AutoNoteMover: disable and note-mover: disable exempt a note
+await main.evaluate(`(async () => {
+  await app.vault.create('Inbox/exempt-note-mover.md', '---\\nnote-mover: disable\\n---\\n\\n#alpha\\n');
+  await app.vault.create('Inbox/exempt-anm.md', '---\\nAutoNoteMover: disable\\n---\\n\\n#alpha\\n');
+})()`);
+await sleep(3500);
+check(await exists('Inbox/exempt-note-mover.md'), 'note-mover: disable exempts a note from automatic filing');
+check(await exists('Inbox/exempt-anm.md'), 'AutoNoteMover: disable exempts a note (regression)');
+
 
 await main.evaluate(`app.vault.create('Inbox/plain.md', 'nothing\\n').then(() => true)`);
 await main.evaluate(`(async () => { const f = app.vault.getAbstractFileByPath('Inbox/plain.md'); await app.fileManager.renameFile(f, 'Inbox/ref renamed.md'); })()`);

@@ -39,6 +39,14 @@ const DURATION_OPS = new Set(['within', 'older_than', 'newer_than']);
 const ORDERING_OPS = new Set(['gt', 'gte', 'lt', 'lte', 'between']);
 const FILE_PROPS = new Set(['file.mtime', 'file.ctime', 'file.age', 'file.size',
   'file.name', 'file.folder', 'file.path', 'file.ext']);
+// Value type per file pseudo-property — single source for the property editor's
+// operator dropdown (engine classifies operators by behavior; the editor filters
+// them by value type).
+const FILE_PROP_TYPE = {
+  'file.mtime': 'date', 'file.ctime': 'date', 'file.age': 'date',
+  'file.size': 'number', 'file.name': 'text', 'file.folder': 'text',
+  'file.path': 'text', 'file.ext': 'text',
+};
 const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july',
   'august', 'september', 'october', 'november', 'december'];
@@ -221,10 +229,19 @@ function checkCondition(cond, ctx) {
     const dur = parseDurationMs(want);
     if (dur === null) return [false, op + ' needs a duration'];
     const threshold = ctx.now - Math.abs(dur);
+    // file.age is a duration in days, not an instant: compare days to days.
+    // Gated to file.age so a bare frontmatter number keeps its old (false) answer
+    // instead of being silently reinterpreted as days.
+    const ageDays = name === 'file.age' ? Math.abs(dur) / 86400000 : null;
     return [vals.some((v) => {
       const ms = parseDateMs(v);
-      if (ms === null) return false;
-      return op === 'older_than' ? ms <= threshold : ms >= threshold;
+      if (ms !== null) return op === 'older_than' ? ms <= threshold : ms >= threshold;
+      if (ageDays !== null) {
+        const n = numOrNull(v);
+        if (n === null) return false;
+        return op === 'older_than' ? n >= ageDays : n <= ageDays;
+      }
+      return false;
     }), ''];
   }
   if (op === 'weekday' || op === 'month') {
@@ -382,9 +399,9 @@ class AutoNoteMoverPlugin extends Plugin {
     }
 
     const auto = () => String(this.settings.trigger_auto_manual) !== 'Manual';
-    const onEvent = (kind) => (file) => {
+    const onEvent = () => (file) => {
       if (!auto()) return;
-      this.schedule(file, kind);
+      this.schedule(file);
     };
 
     this.app.workspace.onLayoutReady(() => {
@@ -401,7 +418,7 @@ class AutoNoteMoverPlugin extends Plugin {
     this.addCommand({ id: 'move-the-note', name: 'Move the note', checkCallback: (checking) => {
       const f = this.app.workspace.getActiveFile();
       if (!f) return false;
-      if (!checking) this.moveNow(f, 'cmd', true);
+      if (!checking) this.moveNow(f, true);
       return true;
     } });
     this.addCommand({ id: 'preview-moves', name: 'Preview moves (whole vault)', callback: () => this.preview() });
@@ -433,7 +450,7 @@ class AutoNoteMoverPlugin extends Plugin {
   async saveSettings() { await this.saveData(this.settings); }
 
   /** Quiet-period debounce; a rule's own `settle` wins over the global value. */
-  schedule(file, kind) {
+  schedule(file) {
     if (!(file instanceof TFile) || file.extension !== 'md') return;
     const prior = this.pending.get(file.path);
     if (prior) clearTimeout(prior.timer);
@@ -446,10 +463,10 @@ class AutoNoteMoverPlugin extends Plugin {
     const timer = setTimeout(() => {
       this.pending.delete(file.path);
       const fresh = this.app.vault.getAbstractFileByPath(file.path);
-      if (fresh instanceof TFile) this.moveNow(fresh, kind, true);
+      if (fresh instanceof TFile) this.moveNow(fresh, true);
     }, wait);
 
-    this.pending.set(file.path, { timer, kind });
+    this.pending.set(file.path, { timer });
   }
 
   context(file) {
@@ -480,8 +497,10 @@ class AutoNoteMoverPlugin extends Plugin {
       }
     }
     const fm = ctx.frontmatter || {};
-    if (typeof fm.AutoNoteMover === 'string' && /^disable/i.test(fm.AutoNoteMover.trim())) return true;
-    return false;
+    // Both keys exempt a note (README documents AutoNoteMover and note-mover).
+    const disabled = [fm.AutoNoteMover, fm['note-mover']].some(
+      (v) => typeof v === 'string' && /^disable/i.test(v.trim()));
+    return disabled;
   }
 
   decide(file) {
@@ -500,7 +519,7 @@ class AutoNoteMoverPlugin extends Plugin {
     return {
       row: {
         note: file.path, from: ctx.folder || '(root)', to: target || '(root)',
-        rule: this.ruleLabel(rule), file,
+        rule: this.ruleLabel(rule),
       },
     };
   }
@@ -515,7 +534,7 @@ class AutoNoteMoverPlugin extends Plugin {
     return text;
   }
 
-  async moveNow(file, kind, notify) {
+  async moveNow(file, notify) {
     const decision = this.decide(file);
     if (!decision.row) {
       if (notify && /collision|no metadata/.test(decision.reason || '')) {
@@ -562,7 +581,7 @@ class AutoNoteMoverPlugin extends Plugin {
       let moved = 0;
       for (const row of chosen) {
         const fresh = this.app.vault.getAbstractFileByPath(row.note);
-        if (fresh instanceof TFile && await this.moveNow(fresh, 'preview', false)) moved++;
+        if (fresh instanceof TFile && await this.moveNow(fresh, false)) moved++;
       }
       new Notice(`[Auto Note Mover+] moved ${moved} of ${chosen.length}`);
     }).open();
@@ -832,7 +851,11 @@ const vaultTags = (app) => () => {
 };
 
 function arrayMove(array, fromIndex, toIndex) {
-  array.splice(toIndex, 0, array.splice(fromIndex, 1)[0]);
+  const len = array.length;
+  if (len < 2) return;
+  const from = ((fromIndex % len) + len) % len;
+  const to = Math.max(0, Math.min(toIndex, len - 1)); // clamp: up-on-first / down-on-last are no-ops
+  array.splice(to, 0, array.splice(from, 1)[0]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1503,6 +1526,18 @@ class PropertyEditorModal extends Modal {
     this.cond = cond;
     this.onDone = onDone;
     this.keys = collectFrontmatter(app);
+    // Transaction boundary: onChange mutates this.cond in place (it is the working
+    // copy held by the rule editor), so Cancel must restore the fields as they were.
+    this.orig = {};
+    for (const k of ['property', 'op', 'value']) if (k in cond) this.orig[k] = cond[k];
+  }
+
+  /** Restore the condition to its state when this modal opened. */
+  restoreCond() {
+    for (const k of ['property', 'op', 'value']) {
+      if (k in this.orig) this.cond[k] = this.orig[k];
+      else delete this.cond[k];
+    }
   }
 
   onOpen() {
@@ -1521,13 +1556,13 @@ class PropertyEditorModal extends Modal {
       .addDropdown((d) => {
         d.addOption('', '— choose a key —');
         for (const k of keys.slice(0, 200)) d.addOption(k.key, `${k.key} (${k.count})`);
-        for (const extra of ['file.mtime', 'file.ctime', 'file.age', 'file.size', 'file.name', 'file.folder']) {
+        for (const extra of FILE_PROPS) {
           d.addOption(extra, extra);
         }
         return d.setValue(this.cond.property || '').onChange((value) => {
           this.cond.property = value;
           const found = keys.find((k) => k.key === value);
-          type = found ? inferKeyType([...found.values.keys()]) : (value.startsWith('file.') ? 'date' : 'text');
+          type = found ? inferKeyType([...found.values.keys()]) : (FILE_PROP_TYPE[value] || 'text');
           this.cond.value = '';
           this.render();
         });
@@ -1575,7 +1610,7 @@ class PropertyEditorModal extends Modal {
         if (this.onDone) this.onDone();
         this.close();
       }))
-      .addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
+      .addButton((b) => b.setButtonText('Cancel').onClick(() => { this.restoreCond(); this.close(); }));
   }
 
   /** Re-draw after the key or a seen value changes (operators follow the key's type). */

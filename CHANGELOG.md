@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.2.0 — both exemption keys, file.age durations, rule-reorder guard
+
+- **Both frontmatter exemption keys now work.** The README documented `note-mover: disable`
+  alongside `AutoNoteMover: disable`, but only the latter was checked — a note exempted with
+  the documented key still moved. `isExcluded` honors both.
+- **`file.age` with duration operators now matches.** `file.age older_than 14d` (and
+  `newer_than` / `within`) silently never matched: the engine returns age as a number of
+  days, but the duration path only accepted date instants. Days are now compared to days,
+  gated to `file.age` so a bare frontmatter number keeps its old (false) answer instead of
+  being silently reinterpreted. `gt`/`lt`/`between` on `file.age` already worked and are
+  unchanged.
+- **"Move up" on the first rule no longer demotes it.** `arrayMove` clamps to the valid
+  range: up-on-first and down-on-last are no-ops instead of corrupting rule order — and
+  with it, filing precedence.
+- **Property editor Cancel restores the condition.** The editor mutated the rule's working
+  condition on every keystroke; Cancel left the half-edited values behind (a later Done
+  committed them). Cancel now restores the snapshot taken at modal open.
+- **Property editor offers every file pseudo-property** (`file.path`, `file.ext` were
+  missing though the engine supports them), and the operator dropdown follows each
+  pseudo-property's value type (`file.size` is a number, not a date). Both derive from one
+  `FILE_PROPS` / `FILE_PROP_TYPE` table instead of a hand-kept list.
+- Dead code removed: the unused `kind` parameter chain (`onEvent` → `schedule` → `moveNow`,
+  plus the `pending` map entry) and the unused `file` field on preview rows.
+- **Design doc:** `DESIGN.md` added — rule model (three stored shapes, one normalizer),
+  semantics invariants, architecture layering, operator taxonomy, test gates, and known
+  limitations. Written after the 2026-11-26 Axiomatic Design audit; it is the ground truth
+  that audit was missing.
+- **Test:** new headless `tests/engine.test.mjs` (operator × property matrix through the
+  `_engine` seam — file.age durations, instant regression, frontmatter-number
+  non-reinterpretation — plus `arrayMove` bounds, settle parsing, shape collapse); the
+  real-Obsidian suite gains both exemption keys.
+
 ## 1.1.3 — Automatic mode moves notes again
 
 - **Automatic mode waited about 33 minutes instead of 2 seconds.** The settle delay is in
