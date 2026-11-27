@@ -105,6 +105,8 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | B5 | `Clear rule` could never work: it set `folder=''` and called `commit()`, which throws `Choose a destination folder.` into an uncaught rejection — the button did nothing | probe: `new RuleEditorModal(app,p,{folder:'A'},null)` + `folder=''` + `commit()` rejects; unit test `clear() empties a rule…` | FIXED r3 |
 | B6 | A hand-added field on a condition (`{kind:'tag', value, from:'v1.2'}`) was dropped when the rule was saved | unit test `a condition field this build does not know survives a save` | FIXED r3 |
 | B4 | auto-mode e2e check 8 is timing-flaky (startup index race) | baseline run vs 2 reruns | DEFERRED (test-side) |
+| B7 | An empty `weekday`/`month` value matched Monday/January: `''` is a prefix of every name | `node -e` probe: `weekday value ''` on 2026-11-23 (a Monday) → `[true,'']` | FIXED r6 |
+| B8 | The property editor labelled every `file.*` key as a date, so the operator menu offered `before/after/weekday/month` for `file.name` (hiding `contains`) and never offered it for `file.age`/`file.size`, where nothing date-shaped can match | `main.js:1530` old: `value.startsWith('file.') ? 'date' : 'text'`; `valuesFor` returns a number for `file.age` | FIXED r6 |
 
 ## 7. Task pool
 

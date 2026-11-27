@@ -25,3 +25,4 @@ not touched by this run.
 | T11 | One condition-shape layer: `condsOf`/`toPill`, canonical `hasConditions` (D2, V3, B1, B2, B3, V8) | 3 |
 | T12 | One tag reader `tagsOf` (D3), orphan CSS deleted (V7), docs stopped promising absent features (V2, V4, V5) | 4 |
 | T13 | `scripts/check-architecture.mjs` in `npm run build` (property 7) | 5 |
+| T15 | One key-type rule: `keyTypeOf`, dropdown from `FILE_PROPS`; empty weekday/month no longer matches Monday/January | 6 |

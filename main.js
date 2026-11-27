@@ -147,12 +147,16 @@ function eqValues(a, b) {
 function weekdayOf(value) {
   if (typeof value === 'number' && value >= 0 && value <= 6) return WEEKDAYS[value];
   const s = String(value).trim().toLowerCase();
+  // An empty value has no prefix to match: without this, '' startsWith-prefixes every
+  // weekday and silently became "monday".
+  if (!s) return null;
   return WEEKDAYS.find((w) => w.startsWith(s.slice(0, 3))) || null;
 }
 
 function monthOf(value) {
   if (typeof value === 'number' && value >= 1 && value <= 12) return value;
   const s = String(value).trim().toLowerCase();
+  if (!s) return null;
   if (/^\d{1,2}$/.test(s)) { const n = Number(s); return n >= 1 && n <= 12 ? n : null; }
   const i = MONTHS.findIndex((m) => m.startsWith(s.slice(0, 3)));
   return i >= 0 ? i + 1 : null;
@@ -1388,6 +1392,18 @@ function opsForType(type) {
   return TEXT_OPS;
 }
 
+/**
+ * What kind of value this key holds — the one place that decides it. The operator menu
+ * offers exactly what the matcher can evaluate for that type, so `file.name` is text
+ * (contains/starts_with work) rather than a date, and `file.age` is a day count rather
+ * than anything date-shaped.
+ */
+function keyTypeOf(key, keys) {
+  const known = (keys || []).find((k) => k.key === key);
+  if (known) return inferKeyType([...known.values.keys()]);
+  return FILE_PROP_TYPE[key] || 'text'; // file pseudo-properties, then keys not seen yet
+}
+
 /* ------------------------------------------------------------------ */
 /* Rule sheet — folder, pills, blockers, settle                       */
 /* ------------------------------------------------------------------ */
@@ -1625,7 +1641,7 @@ class PropertyEditorModal extends Modal {
 
     const keys = this.keys;
     const known = keys.find((k) => k.key === this.cond.property);
-    let type = known ? inferKeyType([...known.values.keys()]) : 'text';
+    let type = keyTypeOf(this.cond.property || '', keys);
     let op = this.cond.op || 'equals';
 
     new Setting(contentEl)
@@ -1634,13 +1650,11 @@ class PropertyEditorModal extends Modal {
       .addDropdown((d) => {
         d.addOption('', '— choose a key —');
         for (const k of keys.slice(0, 200)) d.addOption(k.key, `${k.key} (${k.count})`);
-        for (const extra of FILE_PROPS) {
-          d.addOption(extra, extra);
-        }
+        // The same set the engine accepts (FILE_PROPS), not a second hand-kept list.
+        for (const extra of FILE_PROPS) d.addOption(extra, extra);
         return d.setValue(this.cond.property || '').onChange((value) => {
           this.cond.property = value;
-          const found = keys.find((k) => k.key === value);
-          type = found ? inferKeyType([...found.values.keys()]) : (FILE_PROP_TYPE[value] || 'text');
+          type = keyTypeOf(value, keys);
           this.cond.value = '';
           this.render();
         });
@@ -1837,7 +1851,7 @@ class ConditionModal extends Modal {
 // (README documents `_engine`; the UI seam is used by the real-Obsidian suite.)
 AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEditorModal,
   PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, condsOf, blockersOf, toPill, pillText, vaultFolders, vaultTags,
-  collectFrontmatter, inferKeyType, opsForType };
+  collectFrontmatter, inferKeyType, keyTypeOf, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, settleWaitMs, checkCondition, ruleMatches, firstMatch, eqValues,
   whenOf, toPill, ruleConditions, condsOf, blockersOf, applyRuleShape, trimSlashes, destinationOf, tagsOf,

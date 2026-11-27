@@ -351,6 +351,31 @@ test('a rule written from a suggested tag matches that note', () => {
   }
 });
 
+test('an empty weekday or month is an error, not monday or january', () => {
+  // '' is a prefix of every weekday name, so it used to match monday (and january).
+  const monday = ctxOf({ frontmatter: { due: '2026-11-23' } });
+  assert.deepEqual(E.checkCondition({ property: 'due', op: 'weekday', value: '' }, monday), [false, 'weekday needs a valid value']);
+  assert.deepEqual(E.checkCondition({ property: 'due', op: 'month', value: ' ' }, ctxOf({ frontmatter: { due: '2026-01-05' } })), [false, 'month needs a valid value']);
+  assert.equal(E.checkCondition({ property: 'due', op: 'weekday', value: 'mon' }, monday)[0], true);
+  assert.equal(E.checkCondition({ property: 'due', op: 'weekday', value: 'monday' }, monday)[0], true);
+});
+
+test('the operator menu offers what the matcher can do for that key type', () => {
+  const keys = [{ key: 'status', count: 2, values: new Map([['done', 1]]) }];
+  assert.equal(U.keyTypeOf('status', keys), 'text');
+  assert.equal(U.keyTypeOf('file.age', keys), 'number');
+  assert.equal(U.keyTypeOf('file.size', keys), 'number');
+  assert.equal(U.keyTypeOf('file.mtime', keys), 'date');
+  assert.equal(U.keyTypeOf('file.ctime', keys), 'date');
+  for (const k of ['file.name', 'file.folder', 'file.path', 'file.ext']) assert.equal(U.keyTypeOf(k, keys), 'text', k);
+  assert.equal(U.keyTypeOf('', keys), 'text', 'a key not chosen yet');
+  // A name is text, so its text operators really work (they were hidden by "date").
+  const ctx = ctxOf({ basename: '2026 trip' });
+  assert.equal(E.checkCondition({ property: 'file.name', op: 'contains', value: 'trip' }, ctx)[0], true);
+  assert.equal(U.opsForType('number').includes('older_than'), false, 'a day count is not a date');
+  assert.equal(U.opsForType('date').includes('older_than'), true);
+});
+
 /* -------------------------------------------------- decide / moveNow */
 
 test('a folder is read one way everywhere: no leading or trailing slashes', () => {
