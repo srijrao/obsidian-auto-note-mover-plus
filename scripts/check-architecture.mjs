@@ -8,7 +8,7 @@
 //   3. every CSS class in styles.css is emitted      (was: .anm-rule-summary, dead)
 //   4. no top-level name is declared twice           (a shadowing redeclare is silent)
 //   5. every test-seam export names something real   (renames must update the seam)
-//   6. the README does not promise removed features  (was: note-mover: disable, "Advanced…")
+//   6. the README does not promise removed features  (was: "Advanced…")
 //
 // Run by `npm run build`. Exit 1 lists every failure; nothing here reads the network.
 
@@ -53,7 +53,7 @@ for (const seam of ['_ui', '_engine']) {
 }
 
 /* 6. Docs are a contract: a feature the code does not have must not be in the README. */
-for (const lie of ['note-mover:', 'Advanced…']) {
+for (const lie of ['Advanced…']) {
   check(!readme.includes(lie), `README documents "${lie}", which the plugin does not do`);
 }
 

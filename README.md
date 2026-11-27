@@ -131,7 +131,8 @@ status bar shows `[A]` for automatic and `[M]` for manual, matching the original
 | Excluded folders | A note whose current folder matches is never moved. |
 | Rules / Excluded folders | Ordered rule list; add, reorder, edit, delete. |
 
-Frontmatter `AutoNoteMover: disable` exempts a single note.
+Frontmatter `AutoNoteMover: disable` exempts a single note, and `note-mover: disable` is
+honoured too.
 
 ## Compatibility with Auto Note Mover
 

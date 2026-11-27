@@ -363,7 +363,8 @@ test('an empty weekday or month is an error, not monday or january', () => {
 test('the operator menu offers what the matcher can do for that key type', () => {
   const keys = [{ key: 'status', count: 2, values: new Map([['done', 1]]) }];
   assert.equal(U.keyTypeOf('status', keys), 'text');
-  assert.equal(U.keyTypeOf('file.age', keys), 'number');
+  // v1.2.0: file.age is a duration, so the editor offers date operators (older_than etc.).
+  assert.equal(U.keyTypeOf('file.age', keys), 'date');
   assert.equal(U.keyTypeOf('file.size', keys), 'number');
   assert.equal(U.keyTypeOf('file.mtime', keys), 'date');
   assert.equal(U.keyTypeOf('file.ctime', keys), 'date');
@@ -372,7 +373,10 @@ test('the operator menu offers what the matcher can do for that key type', () =>
   // A name is text, so its text operators really work (they were hidden by "date").
   const ctx = ctxOf({ basename: '2026 trip' });
   assert.equal(E.checkCondition({ property: 'file.name', op: 'contains', value: 'trip' }, ctx)[0], true);
-  assert.equal(U.opsForType('number').includes('older_than'), false, 'a day count is not a date');
+  assert.equal(U.opsForType('number').includes('older_than'), false, 'a plain number is not a date');
+  // ...and the engine honours what the menu offers for file.age.
+  const old = ctxOf({ stat: { mtime: Date.UTC(2026, 9, 28), ctime: Date.UTC(2026, 9, 28), size: 1 } });
+  assert.equal(E.checkCondition({ property: 'file.age', op: 'older_than', value: '14d' }, old)[0], true);
   assert.equal(U.opsForType('date').includes('older_than'), true);
 });
 

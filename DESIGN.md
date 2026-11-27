@@ -147,5 +147,5 @@ collapse back to flat on save.
 | D11 | Dependency-free suggest (no @popperjs/core) |
 | D12 | Headless seams `_engine`/`_ui`; real-Obsidian e2e for everything DOM |
 | D13 | Move up/down clamps to the valid range (v1.2.0: up-on-first was demoting the top rule) |
-| D14 | Editor transactions: property-editor Cancel restores the snapshot (v1.2.0) |
+| D14 | Editor transactions: the property editor edits a copy and only Save writes it back; Cancel changes nothing (v1.2.1, replaces v1.2.0's restore-snapshot) |
 | D15 | Dead `kind` parameter chain and unused preview-row `file` field removed (v1.2.0) |

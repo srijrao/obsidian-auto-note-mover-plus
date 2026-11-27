@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.1 — architecture pass, save no longer drops settings
+
+Merged from an isolated architecture-entropy run (branch `goal/architecture-governance`,
+rounds 1–8) onto 1.2.0; where both fixed the same thing, 1.2.0's product answers stand
+(`note-mover: disable` honoured; `file.age` duration operators match).
+
+- **Saving a rule no longer erases `enabled: false`.** The rule editor's commit deleted every
+  key it did not know before writing back, so a disabled rule silently re-enabled on save.
+- **"Clear rule" works.** It cleared the folder and then refused to save
+  ("Choose a destination folder.") as an unhandled rejection.
+- **Classic rows no longer write a field the matcher ignores** (a flat `tag` on a rule that
+  already has `when`).
+- **Empty `weekday` / `month` values no longer match Monday / January** (`''` is a prefix of
+  every name); they report "needs a valid value".
+- **`missing` on an existing property** reports `false`, not `unknown op missing`; an empty tag
+  pill can no longer be saved as a rule that never matches.
+- **Property editor edits a copy** — only Save writes it back; Cancel changes nothing. Replaces
+  1.2.0's restore-on-cancel snapshot (same behaviour, one mechanism).
+- **One implementation per job:** the preview row carries its destination (`toDir`, `dest`) so
+  the move cannot re-derive a different path from the display string; one condition-shape
+  layer (`whenOf`/`toPill`, `condsOf`/`blockersOf`) replaces three mappers plus a fourth
+  predicate; one tag reader; one key-type rule reading `FILE_PROP_TYPE`; `_ui`/`_engine`
+  double export removed; orphan CSS removed.
+- **Executable conventions:** `scripts/check-architecture.mjs` runs in `npm run build` (one tag
+  reader, one folder normaliser, no orphan CSS, no duplicate top-level names, seams exported,
+  README promises nothing the code lacks). Each check was shown to fail on a deliberate
+  mutation.
+- **Tests:** `npm run test:unit` = plain-node engine/decide/move suite (`tests/unit`, obsidian
+  stubbed) + 1.2.0's `tests/engine.test.mjs`; real-Obsidian suite gains a cancel-transaction
+  check.
+- Still open (needs a decision): the `use_regex_to_check_for_tags` setting is stored and shown
+  but the engine never reads it (tags always match exactly).
+
 ## 1.2.0 — both exemption keys, file.age durations, rule-reorder guard
 
 - **Both frontmatter exemption keys now work.** The README documented `note-mover: disable`
