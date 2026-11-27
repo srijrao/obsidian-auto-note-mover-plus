@@ -13,6 +13,7 @@ not touched by this run.
 | T4 | Delete the duplicate key path in `attachSuggest` (window capture listener vs Obsidian `Scope`) | Both handle Escape/↑/↓/Enter for the same list (D8); the capture listener runs first and stops propagation, so the scope path is unreachable while it is installed. | Escape/Enter behavior is field-hardened; needs e2e keyboard coverage before deleting. | DEFERRED — next round if budget allows |
 | T5 | `OPS` / `TEXT_OPS` / `NUMBER_OPS` / `DATE_OPS` / `BOOL_OPS` → one table with a type tag | Five hand-kept lists of the same 27 op names (D6); adding an operator means editing up to five places. | Deriving the per-type views needs a type tag on every op — a schema change in the UI, no user-visible gain today. | DEFERRED (low value now) |
 | T6 | `describeCond` / `pillText` → one formatter | Two renderings of a condition (D5). | They render for different surfaces (monospace-ish label vs pill text); merging would merge different concepts. | REJECTED (prompt's "merging semantically different concepts") |
+| T20 | ~~arrayMove bounds~~ | **FIXED r8**: `arrayMove(0,-1)` moved the first rule down one; now guarded | — | FIXED |
 | T7 | auto-mode e2e check 8 is timing-flaky | Startup index race: the assertion runs before the vault's first metadata pass settles on a loaded machine. | Test-side only; adding a settle/wait is a test fix, not architecture. | DEFERRED |
 
 | T17 | Per-rule settle is chosen by rule A, the destination by rule B | `schedule()` picks the first match to read `settle`, then `moveNow()` re-decides after the wait. If settings change during the quiet period, the delay came from one rule and the move from another. Re-arming the timer when the matched rule changes is a behaviour change (notes could wait longer). | PENDING-CONFIRMATION |
@@ -31,3 +32,4 @@ not touched by this run.
 | T13 | `scripts/check-architecture.mjs` in `npm run build` (property 7) | 5 |
 | T15 | One key-type rule: `keyTypeOf`, dropdown from `FILE_PROPS`; empty weekday/month no longer matches Monday/January | 6 |
 | T16 | Property editor edits a copy, `apply()` on Save only; dead `kind` parameter removed end to end | 7 |
+| T21 | `arrayMove` guarded: "move up" on the first rule moved it down (splice(-1)) | 8 |

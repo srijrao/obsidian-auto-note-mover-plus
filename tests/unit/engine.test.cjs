@@ -402,6 +402,20 @@ test('nothing in the move path depends on which event fired', () => {
   assert.equal(/pending\.set\([^)]*kind/.test(src), false, 'pending holds a timer, not an unused kind');
 });
 
+test('reordering stops at the ends instead of moving the wrong row', () => {
+  const m = U.arrayMove;
+  const a = ['A', 'B', 'C'];
+  m(a, 0, -1);                        // "move up" on the first row
+  assert.deepEqual(a, ['A', 'B', 'C'], 'was: A moved down one');
+  const b = ['A', 'B', 'C'];
+  m(b, 2, 3);
+  assert.deepEqual(b, ['A', 'B', 'C'], 'no-op at the last row');
+  m(b, 1, 0);
+  assert.deepEqual(b, ['B', 'A', 'C'], 'a real move still moves');
+  m(b, 0, 2);
+  assert.deepEqual(b, ['A', 'C', 'B']);
+});
+
 /* -------------------------------------------------- decide / moveNow */
 
 test('a folder is read one way everywhere: no leading or trailing slashes', () => {

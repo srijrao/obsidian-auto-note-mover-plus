@@ -108,6 +108,7 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | B4 | auto-mode e2e check 8 is timing-flaky (startup index race) | baseline run vs 2 reruns | DEFERRED (test-side) |
 | B7 | An empty `weekday`/`month` value matched Monday/January: `''` is a prefix of every name | `node -e` probe: `weekday value ''` on 2026-11-23 (a Monday) → `[true,'']` | FIXED r6 |
 | B8 | The property editor labelled every `file.*` key as a date, so the operator menu offered `before/after/weekday/month` for `file.name` (hiding `contains`) and never offered it for `file.age`/`file.size`, where nothing date-shaped can match | old `value.startsWith('file.') ? 'date' : 'text'`; `valuesFor` returns a number for `file.age` | FIXED r6 |
+| B10 | `arrayMove(array, 0, -1)` — "Move up" on the first rule — moved that rule **down** one, because `splice(-1,…)` inserts before the last element | `node -e` probe: `['A','B','C']` → `['B','A','C']` | FIXED r8 |
 | B9 | `PropertyEditorModal` mutated the rule's condition on every keystroke and `Cancel` did not restore it, so the sheet's Done saved an edit the user had cancelled | e2e step 8b on pre-fix code: `Edit…` → choose `type` → Cancel → redraw → row reads `type equals` | FIXED r7 |
 
 ## 7. Task pool
@@ -116,4 +117,76 @@ See `docs/TASK_POOL.md`.
 
 ## 8. Rounds
 
-(filled per round; see commit log and `docs/adr/`)
+| # | Commit | Change | Closed loop |
+| --- | --- | --- | --- |
+| 1 | `13a5493` | node engine harness (`tests/unit`, 21 checks), `_ui` stops re-listing the engine | baseline before any edit |
+| 2 | `8d33c07` | `trimSlashes`/`destinationOf`; `row.toDir`/`row.dest`; `moveNow` uses the row | 4 new checks pin display == effect |
+| 3 | `ae802df` | `toPill`/`condsOf`/`blockersOf`; `pillConds`/`pillBlockers` deleted; `hasCondition`; `RULE_FIELDS`; `clear()` | differential probe 0/72 diffs; 35 checks |
+| 4 | `12075af` | `tagsOf`; orphan CSS deleted; README corrected (3 lies) | 37 checks |
+| 5 | `e47e444` | `scripts/check-architecture.mjs` in `npm run build` (6 checks) | each check proved to fail on a mutation |
+| 6 | `fc66fd7` | `keyTypeOf`; dropdown from `FILE_PROPS`; empty weekday/month no longer matches | 39 checks |
+| 7 | `29a59cb` | property editor edits a copy (`apply()`); dead `kind` plumbing deleted | 41 checks; e2e check fails 2/2 pre-fix |
+| 8 | (this commit) | `arrayMove` guarded at both ends ("Move up" on the first rule moved it down) | 42 checks |
+
+### Verification (final)
+
+| Gate | Result |
+| --- | --- |
+| `npm run build` | `ok auto-note-mover-plus 1.1.3 (min app 1.4.0)` + `ok architecture (20 css classes, 59 top-level names, seams checked)` |
+| `npm run test:unit` | 42 passed, 0 failed (~0.2 s) |
+| `npm run test:e2e` | suggest-layering 75/75; auto-mode 10/10 |
+| differential probe (old engine vs new, 24 shapes × 3 contexts) | 0 differences in `ruleMatches` and `ruleLabel` |
+
+`main.js`: +191 / −83 (1,731 → 1,839 lines). Tests: +706 lines. No
+data.json key renamed, added or removed.
+
+### Overlap with the prior Axiomatic-Design audit (`anm-plus-ad-audit-luna.md`)
+
+Read only after the inventory above was committed, as instructed.
+
+Independent agreement (both found it):
+- `note-mover: disable` documented, never implemented (their defect 1, my V2).
+- Three rule representations + duplicated conversion code (their 4 and 11, my D2).
+- `ConditionModal` vs `RuleEditorModal` write different schemas (their 5 and 12, my D4 —
+  still PENDING-CONFIRMATION here).
+- `file.ext` supported by the engine but absent from the editor's key list (their 14, my B8 —
+  fixed in round 6, together with `file.path` and the wrong type labels).
+
+They found, I did not (recorded, not fixed):
+- The per-rule settle can come from rule A while the destination comes from rule B (their 2).
+  I saw the double `firstMatch` call and called it harmless; they are right that it is a policy
+  question. `docs/TASK_POOL.md` T17.
+- The preview is not an atomic plan (their 3). I noted it as minor; it is a real stale-plan
+  problem. T18.
+- `arrayMove` is not bounds-guarded (their 10). Verified against the code: `splice(-1,0,x)`
+  inserts before the last element and `splice(len,0,x)` appends, so the *array* stays sane;
+  what actually happens is a no-op-looking reorder at the ends plus a full redraw. Not a
+  corruption; DEFERRED (T20).
+
+I found, they did not:
+- `use_regex_to_check_for_tags` is a live setting the engine never reads (V1) — the largest
+  single gap in their report, since it silently disables a documented feature.
+- `hasCondition` ignoring `when`, which lets the classic inputs write a field the matcher
+  ignores (V3/B1).
+- `commit()` erasing `enabled:false` (B2), empty tag saved silently (B3), `Clear rule` button
+  that throws (B5), `weekday`/`month` empty matching Monday/January (B7), `missing` reported as
+  an unknown operator (V8), `PropertyEditorModal` Cancel that does not cancel (B9).
+- Orphan CSS `.anm-rule-summary` (V7); `rule_ui` missing from `DEFAULTS` (V6, pending).
+- The whole `kind` parameter chain as dead state (their 13 also noticed this; both found it,
+  fixed in round 7).
+
+The wiki page `analysis/axiomatic-design-shadowhand-trial.md` is about shadowhand (the
+technique trial), not ANM+; no findings to compare.
+
+### Honest verdict
+
+The prompt found real things, not churn: six behavior bugs that a user could hit (two of them
+silent data corruption on save, one a button that never worked, one a documented feature
+disabled), plus one dead setting that the previous audit missed entirely. Two of its seven
+properties did most of the work — Canonical Implementation and Deletion over Accumulation — and
+one (Enforceable Architecture) is what keeps the result from decaying. Its main failure mode
+here is over-reach on a 1,800-line file: "Deep Modules" has almost nothing to bite on without
+splitting the file, which the plugin's no-build-step property forbids, so rounds 2–7 are all
+"one canonical implementation" work. The Deletion Test did reject two candidates (merging the
+two condition formatters, and the `attachSuggest` dual key path), which is the check working as
+intended.
