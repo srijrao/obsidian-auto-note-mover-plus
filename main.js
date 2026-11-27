@@ -373,6 +373,26 @@ function firstMatch(rules, ctx) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Vault paths                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A folder as the user typed it, read as a vault path: no leading or trailing
+ * slashes. This is the ONLY place that normalization happens — a rule folder, an
+ * excluded folder and a destination all go through it, so "Archive", "/Archive"
+ * and "Archive/" are one folder everywhere (matching, exclusion, creation, move).
+ */
+function trimSlashes(folder) {
+  return String(folder === undefined || folder === null ? '' : folder).replace(/^\/+|\/+$/g, '');
+}
+
+/** The full path a note lands on: folder + name, or just the name at the vault root. */
+function destinationOf(folder, name) {
+  const dir = trimSlashes(folder);
+  return dir ? dir + '/' + name : name;
+}
+
+/* ------------------------------------------------------------------ */
 /* Plugin                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -492,7 +512,7 @@ class AutoNoteMoverPlugin extends Plugin {
       if (!folder) continue;
       if (useRegex) {
         try { if (new RegExp(folder).test(ctx.folder)) return true; } catch (e) { /* ignore */ }
-      } else if (ctx.folder === String(folder).replace(/^\/+|\/+$/g, '')) {
+      } else if (ctx.folder === trimSlashes(folder)) {
         return true;
       }
     }
@@ -511,15 +531,15 @@ class AutoNoteMoverPlugin extends Plugin {
     const rule = firstMatch(this.settings.folder_tag_pattern, ctx);
     if (!rule) return { reason: 'no rule matched' };
 
-    const target = String(rule.folder || '').replace(/^\/+|\/+$/g, '');
-    if (target === ctx.folder) return { reason: 'already in place' };
-    const dest = (target ? target + '/' : '') + file.name;
-    if (this.app.vault.getAbstractFileByPath(dest)) return { reason: `name collision in ${target || 'root'}` };
+    const toDir = trimSlashes(rule.folder);
+    if (toDir === ctx.folder) return { reason: 'already in place' };
+    const dest = destinationOf(toDir, file.name);
+    if (this.app.vault.getAbstractFileByPath(dest)) return { reason: `name collision in ${toDir || 'root'}` };
 
     return {
       row: {
-        note: file.path, from: ctx.folder || '(root)', to: target || '(root)',
-        rule: this.ruleLabel(rule),
+        note: file.path, from: ctx.folder || '(root)', to: toDir || '(root)',
+        toDir, dest, rule: this.ruleLabel(rule),
       },
     };
   }
@@ -544,9 +564,10 @@ class AutoNoteMoverPlugin extends Plugin {
     }
     const row = decision.row;
     try {
-      const target = row.to === '(root)' ? '' : row.to;
-      if (target && !this.app.vault.getAbstractFileByPath(target)) await this.app.vault.createFolder(target);
-      await this.app.fileManager.renameFile(file, normalizePath((target ? target + '/' : '') + file.name));
+      // The row carries where the note goes (`toDir`, `dest`); nothing here re-derives
+      // a path from the display string, so the preview and the move cannot disagree.
+      if (row.toDir && !this.app.vault.getAbstractFileByPath(row.toDir)) await this.app.vault.createFolder(row.toDir);
+      await this.app.fileManager.renameFile(file, normalizePath(row.dest));
       if (notify) new Notice(`[Auto Note Mover+] ${file.name} → ${row.to}`);
       return row;
     } catch (e) {
@@ -1762,6 +1783,6 @@ AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEdi
   collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, settleWaitMs, checkCondition, ruleMatches, firstMatch, eqValues,
-  whenOf, ruleConditions, applyRuleShape,
+  whenOf, ruleConditions, applyRuleShape, trimSlashes, destinationOf,
 };
 module.exports = AutoNoteMoverPlugin;

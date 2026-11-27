@@ -184,7 +184,52 @@ test('firstMatch is order-sensitive and stops at the first hit', () => {
   assert.equal(E.firstMatch([], ctx), null);
 });
 
-/* -------------------------------------------------- decide / moveNow */
+/* ------------------------------------------------------ folders / paths */
+
+test('a folder is read one way everywhere: no leading or trailing slashes', () => {
+  assert.equal(E.trimSlashes('Archive/2025'), 'Archive/2025');
+  assert.equal(E.trimSlashes('/Archive/2025/'), 'Archive/2025');
+  assert.equal(E.trimSlashes('//A//'), 'A', 'inner slashes are preserved as typed, outer ones are not');
+  assert.equal(E.trimSlashes('A/B'), 'A/B');
+  assert.equal(E.trimSlashes(''), '');
+  assert.equal(E.trimSlashes(undefined), '');
+  assert.equal(E.trimSlashes(null), '');
+  assert.equal(E.destinationOf('Archive', 'a.md'), 'Archive/a.md');
+  assert.equal(E.destinationOf('/Archive/', 'a.md'), 'Archive/a.md');
+  assert.equal(E.destinationOf('A/B', 'a.md'), 'A/B/a.md');
+  assert.equal(E.destinationOf('', 'a.md'), 'a.md');
+});
+
+test('the folder a row shows is the folder the note is actually moved into', async () => {
+  for (const folder of ['Archive', '/Archive/', 'A/B/', '']) {
+    const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
+      { folder_tag_pattern: [{ folder, tag: '#alpha' }] }, 'Inbox/a.md');
+    const row = await p.moveNow(file, 'cmd', false);
+    const dir = E.trimSlashes(folder);
+    assert.equal(row.toDir, dir, `toDir for ${JSON.stringify(folder)}`);
+    assert.equal(row.to, dir || '(root)', `display for ${JSON.stringify(folder)}`);
+    assert.equal(row.dest, moves[0].to, `dest for ${JSON.stringify(folder)}`);
+    assert.equal(row.dest, dir ? `${dir}/a.md` : 'a.md');
+    assert.deepEqual(created, dir ? [dir] : [], `folders created for ${JSON.stringify(folder)}`);
+  }
+});
+
+test('an existing destination folder is not created again', async () => {
+  const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
+    { folder_tag_pattern: [{ folder: 'Archive', tag: '#alpha' }] }, 'Inbox/a.md', ['Archive']);
+  await p.moveNow(file, 'cmd', false);
+  assert.deepEqual(created, []);
+  assert.deepEqual(moves, [{ from: 'Inbox/a.md', to: 'Archive/a.md' }]);
+});
+
+test('a collision is detected on the same path the move would use', async () => {
+  const { p, file, moves } = decideOn(['Inbox/a.md', 'Archive/a.md'],
+    { 'Inbox/a.md': { tags: { '#alpha': 1 } }, 'Archive/a.md': {} },
+    { folder_tag_pattern: [{ folder: '/Archive/', tag: '#alpha' }] }, 'Inbox/a.md');
+  assert.equal(p.decide(file).reason, 'name collision in Archive');
+  assert.equal(await p.moveNow(file, 'cmd', false), null);
+  assert.deepEqual(moves, []);
+});
 
 function decideOn(files, caches, settings, filePath, folders = []) {
   const { app, created, moves } = makeApp({ files, folders, caches });
