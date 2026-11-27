@@ -443,6 +443,18 @@ function destinationOf(folder, name) {
   return dir ? dir + '/' + name : name;
 }
 
+/**
+ * Every tag on a note, each as "#…". Obsidian's getAllTags already merges inline and
+ * frontmatter tags; the cache's own keys are the fallback when it refuses a cache.
+ * This is the only reader of tags — the rule engine and the settings suggestion list
+ * cannot disagree about what tags a note has.
+ */
+function tagsOf(cache) {
+  if (!cache) return [];
+  try { return obsidian.getAllTags(cache) || []; }
+  catch (e) { return Object.keys(cache.tags || {}); }
+}
+
 /* ------------------------------------------------------------------ */
 /* Plugin                                                             */
 /* ------------------------------------------------------------------ */
@@ -543,11 +555,9 @@ class AutoNoteMoverPlugin extends Plugin {
   context(file) {
     const cache = this.app.metadataCache.getFileCache(file);
     if (!cache) return null;
-    let tags = [];
-    try { tags = obsidian.getAllTags(cache) || []; } catch (e) { tags = Object.keys(cache.tags || {}); }
     return {
       frontmatter: cache.frontmatter || {},
-      tags,
+      tags: tagsOf(cache),
       basename: file.basename,
       folder: file.parent && file.parent.path !== '/' ? file.parent.path : '',
       path: file.path,
@@ -915,10 +925,7 @@ const vaultFolders = (app) => () =>
 const vaultTags = (app) => () => {
   const set = new Set();
   for (const file of app.vault.getMarkdownFiles()) {
-    const cache = app.metadataCache.getFileCache(file);
-    let tags = [];
-    try { tags = obsidian.getAllTags(cache) || []; } catch (e) { tags = Object.keys((cache && cache.tags) || {}); }
-    for (const t of tags) set.add(t);
+    for (const t of tagsOf(app.metadataCache.getFileCache(file))) set.add(t);
   }
   return [...set].sort();
 };
@@ -1829,10 +1836,10 @@ class ConditionModal extends Modal {
 // Test seam: `_engine` is the pure rule engine, `_ui` the dialogs and helpers.
 // (README documents `_engine`; the UI seam is used by the real-Obsidian suite.)
 AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEditorModal,
-  PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, condsOf, blockersOf, toPill, pillText,
+  PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, condsOf, blockersOf, toPill, pillText, vaultFolders, vaultTags,
   collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, settleWaitMs, checkCondition, ruleMatches, firstMatch, eqValues,
-  whenOf, toPill, ruleConditions, condsOf, blockersOf, applyRuleShape, trimSlashes, destinationOf,
+  whenOf, toPill, ruleConditions, condsOf, blockersOf, applyRuleShape, trimSlashes, destinationOf, tagsOf,
 };
 module.exports = AutoNoteMoverPlugin;

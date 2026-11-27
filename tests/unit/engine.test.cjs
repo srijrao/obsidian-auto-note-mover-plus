@@ -326,6 +326,31 @@ test('missing: a null value counts as absent, an empty string does not', () => {
   assert.equal(E.checkCondition({ property: 'key', op: 'missing' }, emptyStr)[0], false);
 });
 
+test('every tag reader says the same thing about a note', () => {
+  const cache = { tags: { '#inline': 1 }, frontmatter: { tags: ['fm-one', '#fm-two'] } };
+  assert.deepEqual(E.tagsOf(cache).sort(), ['#fm-one', '#fm-two', '#inline']);
+  assert.deepEqual(E.tagsOf(null), [], 'no metadata yet is no tags, not a throw');
+  // The suggestion list and the matcher share this reader, so the tags a user is offered
+  // are exactly the tags a rule can match.
+  const { app } = makeApp({ files: ['Inbox/a.md', 'Inbox/b.md'],
+    caches: { 'Inbox/a.md': cache, 'Inbox/b.md': { tags: { '#b': 1 } } } });
+  const offered = Plugin._ui.vaultTags(app)();
+  const p = makePlugin(app, {});
+  const fromContext = [...new Set(app.vault.getMarkdownFiles().flatMap((f) => p.context(f).tags))].sort();
+  assert.deepEqual(offered, fromContext);
+  assert.deepEqual(offered, ['#b', '#fm-one', '#fm-two', '#inline']);
+});
+
+test('a rule written from a suggested tag matches that note', () => {
+  const cache = { tags: { '#inline': 1 }, frontmatter: { tags: ['fm-one'] } };
+  const { app } = makeApp({ files: ['Inbox/a.md'], caches: { 'Inbox/a.md': cache } });
+  const p = makePlugin(app, { folder_tag_pattern: [] });
+  for (const tag of Plugin._ui.vaultTags(app)()) {
+    const rule = { folder: 'Archive', tag };
+    assert.equal(E.ruleMatches(rule, p.context(app.vault.getAbstractFileByPath('Inbox/a.md'))), true, tag);
+  }
+});
+
 /* -------------------------------------------------- decide / moveNow */
 
 test('a folder is read one way everywhere: no leading or trailing slashes', () => {

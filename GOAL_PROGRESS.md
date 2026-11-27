@@ -74,7 +74,7 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | --- | --- | --- | --- |
 | D1 | Folder path normalization written 2×, and destination join written 2× | `main.js:478` (exclude compare), `495` (rule target), `497` (dest), `528-530` (moveNow recomputes dest from the *display* string `row.to`) | FIXED r2 |
 | D2 | Condition-shape mapping in 3 flavours: `ruleConditions` (canonical read) + `pillConds` (re-implemented the same fallback chain) + `pillBlockers` (byte-identical to `pillConds` modulo source list); inverse mapper `whenOf` | was `297-310`, `1225-1246`; now one pair `whenOf`/`toPill` + `condsOf`/`blockersOf` | FIXED r3 |
-| D3 | Tag extraction from metadata cache written 2× (getAllTags + `Object.keys(cache.tags)` fallback) | `458-459` (`context`), `827-829` (`vaultTags`) | FIXED r4 |
+| D3 | Tag extraction from metadata cache written 2× (getAllTags + `Object.keys(cache.tags)` fallback) | was `458-459` (`context`), `827-829` (`vaultTags`); now one `tagsOf(cache)` | FIXED r4 |
 | D4 | Two editors write the same rule object: `RuleEditorModal` (sheet, native shapes) and `ConditionModal` (flat form + raw JSON textareas) | `1310-1493` vs `1598-1721`; both delete `tag/pattern`, both own `property/op/value/conditions/block/settle` | PENDING-CONFIRMATION |
 | D5 | Two presentations of one condition: `describeCond` (labels in preview/classic rows) and `pillText` (pills) | `572-576`, `1248-1254` | DEFERRED — different output formats, both have callers; merging would merge different concepts |
 | D6 | Op taxonomy in 5 lists: `OPS` + `TEXT_OPS`/`NUMBER_OPS`/`DATE_OPS`/`BOOL_OPS` | `32-37`, `1279-1285` | DEFERRED — per-type filters are a real requirement, not duplication; deriving them needs a type tag on all 27 ops (speculative) |
@@ -92,7 +92,7 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | V4 | README tells users to pick "Advanced…" on the trigger dropdown and edit JSON; that control no longer exists | `README.md:44-52` vs `1046-1053` | FIXED r4 (doc) |
 | V5 | Persisted shape `when` (what the rule sheet writes) is undocumented; README documents `conditions` only | `1469` (`toRule`) vs `README.md:77-89,138-140` | FIXED r4 (doc) |
 | V6 | `rule_ui` is read but not in `DEFAULTS` — a hidden default | `1154-1156` vs `362-370` | PENDING-CONFIRMATION (data.json write) |
-| V7 | Orphan CSS: `.anm-rule-summary` defined, never emitted | `styles.css:66-72`; grep over `main.js` → no match | FIXED r4 |
+| V7 | Orphan CSS: `.anm-rule-summary` defined, never emitted | `styles.css:66-72`; grep over `main.js` → no match | FIXED r4 (deleted) |
 | V8 | `OPS` offers `missing`, which the fallback loop cannot execute: with the property present it reports `unknown op missing` | `274` (`else return [false,'unknown op '+op]`) | FIXED r3 (message only, no behavior change) |
 
 ## 6. Real bugs found (probe evidence in `docs/adr/` / commit messages)

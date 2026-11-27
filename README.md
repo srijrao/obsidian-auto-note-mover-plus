@@ -41,8 +41,9 @@ Settings → Community plugins.
 Settings → Auto Note Mover Plus. Each row is a folder plus one trigger; use the arrows to
 reorder (order is precedence) and the trash icon to remove.
 
-For anything beyond a single condition, choose **Advanced…** on the trigger dropdown and
-edit the JSON:
+For anything beyond a single condition, open the rule (in **Pills** tap any pill; in
+**Classic rows** press **Condition…**) and add conditions there. A condition is one object;
+`op` defaults to `equals`:
 
 ```jsonc
 // One condition per object; "op" defaults to equals.
@@ -71,13 +72,15 @@ File timestamps are available as properties: `file.mtime`, `file.ctime`, `file.a
 
 ### Multi-condition rules
 
-Advanced rules take an array of conditions plus optional blockers:
+A rule with one condition and no blockers is saved in the flat shape shown above. With more
+than one condition, or with blockers, it keeps a list. The rule sheet writes that list as
+`when`; `conditions` is the same field under its older name and is still read:
 
 ```jsonc
 {
   "folder": "Archive/_stale",
   "match": "all",                       // or "any"
-  "conditions": [
+  "when": [                             // "conditions" also works
     {"property": "status", "op": "equals", "value": "open"},
     {"property": "file.mtime", "op": "older_than", "value": "180d"}
   ],
@@ -128,16 +131,15 @@ status bar shows `[A]` for automatic and `[M]` for manual, matching the original
 | Excluded folders | A note whose current folder matches is never moved. |
 | Rules / Excluded folders | Ordered rule list; add, reorder, edit, delete. |
 
-Frontmatter `AutoNoteMover: disable` exempts a single note, and `note-mover: disable` is
-honoured too.
+Frontmatter `AutoNoteMover: disable` exempts a single note.
 
 ## Compatibility with Auto Note Mover
 
 This is a drop-in for an existing Auto Note Mover setup: the rule array, exclusions, trigger
 mode and status-bar flag use the same keys, and the tag and filename semantics are unchanged
 (tag = exact equality, filename = regex on the basename, first match wins). Rules carrying
-the new `property`, `conditions`, `block` or `settle` fields are extensions; everything else
-behaves exactly as before.
+the new `property`, `when`, `conditions`, `block` or `settle` fields are extensions; everything
+else behaves exactly as before.
 
 If you have both plugins installed, enable only one — two movers writing the same note's
 path is a race, and the last one to fire wins.
@@ -149,9 +151,14 @@ declares `main.js` as the entry point. The rule engine is exported for tests as
 `module.exports._engine`.
 
 ```bash
-npm run build   # syntax-check main.js; manifest, versions.json and package.json agree
-npm test        # real-Obsidian UI test (below)
+npm run build     # syntax-check main.js; manifest, versions.json and package.json agree
+npm run test:unit # the rule engine and the decide/move paths, in plain node
+npm test          # unit, then the real-Obsidian run below
 ```
+
+`tests/unit` loads `main.js` with `obsidian` stubbed (`tests/lib/`) and drives the engine and
+`decide()`/`moveNow()` directly: no Obsidian, no Xvfb, about a second. It is the net for rule
+matching and paths; the real-Obsidian suite remains the net for the UI.
 
 `tests/e2e/suggest-layering.e2e.mjs` launches a real Obsidian under Xvfb on a throwaway
 vault and drives it with real mouse clicks over the DevTools protocol, once with Settings in
