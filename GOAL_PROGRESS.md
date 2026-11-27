@@ -73,13 +73,14 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | ID | Duplicate | Evidence (file:line) | Status |
 | --- | --- | --- | --- |
 | D1 | Folder path normalization written 2×, and destination join written 2× | `main.js:478` (exclude compare), `495` (rule target), `497` (dest), `528-530` (moveNow recomputes dest from the *display* string `row.to`) | FIXED r2 |
-| D2 | Condition-shape mapping in 3 flavours: `ruleConditions` (canonical read) + `pillConds` (re-implements the same fallback chain) + `pillBlockers` (byte-identical to `pillConds` modulo source list); inverse mapper `whenOf` | `297-310`, `1225-1246`, `285-295` | FIXED r3 |
+| D2 | Condition-shape mapping in 3 flavours: `ruleConditions` (canonical read) + `pillConds` (re-implemented the same fallback chain) + `pillBlockers` (byte-identical to `pillConds` modulo source list); inverse mapper `whenOf` | was `297-310`, `1225-1246`; now one pair `whenOf`/`toPill` + `condsOf`/`blockersOf` | FIXED r3 |
 | D3 | Tag extraction from metadata cache written 2× (getAllTags + `Object.keys(cache.tags)` fallback) | `458-459` (`context`), `827-829` (`vaultTags`) | FIXED r4 |
 | D4 | Two editors write the same rule object: `RuleEditorModal` (sheet, native shapes) and `ConditionModal` (flat form + raw JSON textareas) | `1310-1493` vs `1598-1721`; both delete `tag/pattern`, both own `property/op/value/conditions/block/settle` | PENDING-CONFIRMATION |
 | D5 | Two presentations of one condition: `describeCond` (labels in preview/classic rows) and `pillText` (pills) | `572-576`, `1248-1254` | DEFERRED — different output formats, both have callers; merging would merge different concepts |
 | D6 | Op taxonomy in 5 lists: `OPS` + `TEXT_OPS`/`NUMBER_OPS`/`DATE_OPS`/`BOOL_OPS` | `32-37`, `1279-1285` | DEFERRED — per-type filters are a real requirement, not duplication; deriving them needs a type tag on all 27 ops (speculative) |
 | D7 | Export seam lists `ruleConditions`/`applyRuleShape` twice (`_ui` and `_engine`) | `1724-1730` | FIXED r1 (single `_engine`, `_ui` only UI) |
 | D8 | Key handling in `attachSuggest` twice: capture-phase window listener **and** an Obsidian `Scope` | `706-713` + `741-742` vs `743-751` | DEFERRED — needs e2e keyboard coverage; see task pool |
+| D9 | `hasCondition` was a fourth predicate for "does this rule have a condition": it ignored `when`, and its two call sites used yet another ad-hoc test | `1213` (old), guards at `1009/1033` | FIXED r3 |
 
 ## 5. Convention-deviation inventory
 
@@ -101,6 +102,8 @@ ConditionModal     ──> (writes rule fields directly — parallel writer, see
 | B1 | Classic rows can write `tag`/`pattern` onto a rule that already carries `when`: `ruleConditions` prefers `when`, so the field the user just typed is silently ignored — two parallel shapes, one dead. | unit: rule `{folder,when:[{kind:'tag',value:'#a'}]}` + `tag:'#b'` → `ruleConditions` = `[{tag:'#a'}]` | FIXED r3 |
 | B2 | A rule's unknown/extra fields (`enabled:false`, honoured by `ruleMatches`) are erased when the rule is opened and saved: `commit` deletes every own key | `1486-1487`; `ruleMatches` line 314 | FIXED r3 |
 | B3 | An empty tag pill is accepted by the sheet, producing a rule that can never match (`empty tag`) with no error | `1407-1436`, `checkCondition` line 184 | FIXED r3 |
+| B5 | `Clear rule` could never work: it set `folder=''` and called `commit()`, which throws `Choose a destination folder.` into an uncaught rejection — the button did nothing | probe: `new RuleEditorModal(app,p,{folder:'A'},null)` + `folder=''` + `commit()` rejects; unit test `clear() empties a rule…` | FIXED r3 |
+| B6 | A hand-added field on a condition (`{kind:'tag', value, from:'v1.2'}`) was dropped when the rule was saved | unit test `a condition field this build does not know survives a save` | FIXED r3 |
 | B4 | auto-mode e2e check 8 is timing-flaky (startup index race) | baseline run vs 2 reruns | DEFERRED (test-side) |
 
 ## 7. Task pool

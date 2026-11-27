@@ -206,6 +206,9 @@ function checkCondition(cond, ctx) {
 
   const want = cond.value;
   if (op === 'exists') return [true, ''];
+  // The property is here, so it is not missing. (Without this, `missing` fell through
+  // to the operator loop and reported "unknown op missing".)
+  if (op === 'missing') return [false, ''];
   if (op === 'empty' || op === 'not_empty') {
     const isEmpty = !vals.length || vals.every((v) => v === '' || v === null || v === undefined);
     return op === 'empty' ? [isEmpty, ''] : [!isEmpty, ''];
@@ -326,6 +329,51 @@ function ruleConditions(rule) {
   return [];
 }
 
+/**
+ * The pill form of one condition ({kind, …}). Legacy and pill shapes carry the same
+ * data; this is the single mapper between them, in both directions:
+ * whenOf goes pill → flat (what the matcher reads), toPill goes flat → pill (what the
+ * editors and the rule sentence read). Null for anything unrecognisable, so callers
+ * can drop junk instead of rendering "undefined".
+ */
+function toPill(cond) {
+  if (!cond || typeof cond !== 'object') return null;
+  // Already pill-shaped: keep every field. A field this plugin does not know about
+  // (hand-added to data.json, or from a newer copy) then survives an edit and a save
+  // instead of being silently dropped.
+  if (cond.kind === 'tag' || cond.kind === 'pattern') return { ...cond, kind: cond.kind, value: cond.value };
+  if (cond.kind === 'prop') {
+    return { ...cond, kind: 'prop', property: cond.property, op: cond.op || 'equals', value: cond.value };
+  }
+  if (cond.kind) return { ...cond };    // unknown kind: shown as-is, never lost
+  // Legacy shapes: build the pill. Their keys are replaced by kind/value, not carried.
+  if (cond.tag !== undefined) return { kind: 'tag', value: cond.tag };
+  if (cond.pattern !== undefined) return { kind: 'pattern', value: cond.pattern };
+  if (cond.property) return { kind: 'prop', property: cond.property, op: cond.op || 'equals', value: cond.value };
+  return null;
+}
+
+/** A rule's conditions as pills, whatever shape (when / conditions / flat) it was stored in. */
+function condsOf(rule) {
+  // A list that is already stored as pills is mapped directly, so a field this build
+  // does not know about is not flattened away by the matcher's shape first.
+  if (Array.isArray(rule.when) && rule.when.length) return rule.when.map(toPill).filter(Boolean);
+  if (Array.isArray(rule.conditions) && rule.conditions.length) return rule.conditions.map(toPill).filter(Boolean);
+  return ruleConditions(rule).map(toPill).filter(Boolean);
+}
+
+/** A rule's blockers as pills. */
+function blockersOf(rule) {
+  return (rule.block || []).map(toPill).filter(Boolean);
+}
+
+/**
+ * Every field the rule sheet owns. Saving a rule replaces exactly these and leaves
+ * anything else on the object alone.
+ */
+const RULE_FIELDS = ['folder', 'when', 'block', 'match', 'tag', 'pattern', 'property',
+  'op', 'value', 'conditions', 'settle'];
+
 /** Does a rule match? Blockers veto; then conditions combine with all/any. */
 function ruleMatches(rule, ctx) {
   if (!rule || rule.enabled === false) return false;
@@ -353,14 +401,17 @@ function applyRuleShape(rule) {
   if ((rule.block || []).length) return;
   if (String(rule.match || 'all').toLowerCase() === 'any') return;
 
-  const c = when[0];
+  const c = toPill(when[0]);
+  // Only the three known kinds can be written flat. An unknown shape is left as it is
+  // rather than being emptied (the rule would stop matching).
+  if (!c || (c.kind !== 'tag' && c.kind !== 'pattern' && c.kind !== 'prop')) return;
   delete rule.when; delete rule.match; delete rule.block;
   delete rule.tag; delete rule.pattern; delete rule.property;
   delete rule.op; delete rule.value; delete rule.conditions;
 
   if (c.kind === 'tag') rule.tag = c.value;
   else if (c.kind === 'pattern') rule.pattern = c.value;
-  else if (c.kind === 'prop') {
+  else {
     rule.property = c.property;
     rule.op = c.op || 'equals';
     rule.value = c.value;
@@ -545,11 +596,11 @@ class AutoNoteMoverPlugin extends Plugin {
   }
 
   ruleLabel(rule) {
-    const conds = ruleConditions(rule);
+    const conds = condsOf(rule);
     if (!conds.length) return '(no trigger)';
     const joiner = String(rule.match || 'all').toLowerCase() === 'any' ? ' OR ' : ' AND ';
     let text = conds.map(describeCond).join(joiner);
-    const blockers = (rule.block || []).map(whenOf).filter(Boolean);
+    const blockers = blockersOf(rule);
     if (blockers.length) text += ' · unless ' + blockers.map(describeCond).join(' OR ');
     return text;
   }
@@ -610,8 +661,9 @@ class AutoNoteMoverPlugin extends Plugin {
 }
 
 function describeCond(c) {
-  if (c.tag !== undefined) return `tag ${c.tag}`;
-  if (c.pattern !== undefined) return `name ~ /${c.pattern}/`;
+  if (!c) return '';
+  if (c.kind === 'tag') return `tag ${c.value}`;
+  if (c.kind === 'pattern') return `name ~ /${c.value}/`;
   return `${c.property} ${c.op || 'equals'} ${JSON.stringify(c.value)}`;
 }
 
@@ -1050,7 +1102,7 @@ class AnmSettingTab extends PluginSettingTab {
                 this.display();
                 return new Notice('You can set either the tag or the title.');
               }
-              if (settings[index].property || (settings[index].conditions || []).length) {
+              if (this.hasCondition(settings[index])) {
                 this.display();
                 return new Notice('You can set either the tag, the title, or a condition.');
               }
@@ -1074,7 +1126,7 @@ class AnmSettingTab extends PluginSettingTab {
                 this.display();
                 return new Notice('You can set either the tag or the title.');
               }
-              if (settings[index].property || (settings[index].conditions || []).length) {
+              if (this.hasCondition(settings[index])) {
                 this.display();
                 return new Notice('You can set either the tag, the title, or a condition.');
               }
@@ -1120,7 +1172,7 @@ class AnmSettingTab extends PluginSettingTab {
       // Upstream hides the empty label column so a row reads as three inputs.
       // A rule that uses a condition keeps its label, because the condition is
       // worth seeing at a glance.
-      if (this.hasCondition(rule)) row.setName(this.plugin.ruleLabel(rule));
+      if (this.hasCondition(rule) || blockersOf(rule).length) row.setName(this.plugin.ruleLabel(rule));
       else row.infoEl.remove();
     });
 
@@ -1215,7 +1267,7 @@ class AnmSettingTab extends PluginSettingTab {
     folder.createSpan({ cls: 'anm-pill-text', text: rule.folder || 'choose folder' });
     folder.onclick = openEditor;
 
-    const conds = pillConds(rule);
+    const conds = condsOf(rule);
     const joiner = String(rule.match || 'all').toLowerCase() === 'any' ? '∨' : '∧';
     if (!conds.length) bar.createSpan({ cls: 'anm-empty-inline', text: 'no condition' });
     conds.forEach((cond, i) => {
@@ -1226,7 +1278,7 @@ class AnmSettingTab extends PluginSettingTab {
       pill.onclick = openEditor;
     });
 
-    const blockers = pillBlockers(rule);
+    const blockers = blockersOf(rule);
     if (blockers.length) {
       bar.createSpan({ cls: 'anm-unless', text: 'unless' });
       for (const cond of blockers) {
@@ -1255,8 +1307,13 @@ class AnmSettingTab extends PluginSettingTab {
   }
 
   hasCondition(rule) {
-    return !!(rule.property || (Array.isArray(rule.conditions) && rule.conditions.length)
-      || (Array.isArray(rule.block) && rule.block.length));
+    // A rule the flat tag/pattern inputs cannot express: a property, or a list of
+    // conditions. `when` counts — without it a multi-condition rule looked
+    // condition-less here, and the classic inputs silently wrote a field the matcher
+    // never reads.
+    return !!rule.property
+      || (Array.isArray(rule.when) && rule.when.length > 0)
+      || (Array.isArray(rule.conditions) && rule.conditions.length > 0);
   }
 }
 
@@ -1265,29 +1322,6 @@ class AnmSettingTab extends PluginSettingTab {
 /* ------------------------------------------------------------------ */
 
 const PILL_GLYPH = { tag: '#', pattern: '/', prop: '=' };
-
-function pillConds(rule) {
-  const list = (Array.isArray(rule.when) && rule.when.length) ? rule.when
-    : (Array.isArray(rule.conditions) && rule.conditions.length) ? rule.conditions
-      : ruleConditions(rule);
-  return list.map((c) => {
-    if (c && c.kind) return c;
-    if (c && c.tag !== undefined) return { kind: 'tag', value: c.tag };
-    if (c && c.pattern !== undefined) return { kind: 'pattern', value: c.pattern };
-    if (c && c.property) return { kind: 'prop', property: c.property, op: c.op || 'equals', value: c.value };
-    return null;
-  }).filter(Boolean);
-}
-
-function pillBlockers(rule) {
-  return (rule.block || []).map((c) => {
-    if (c && c.kind) return c;
-    if (c && c.tag !== undefined) return { kind: 'tag', value: c.tag };
-    if (c && c.pattern !== undefined) return { kind: 'pattern', value: c.pattern };
-    if (c && c.property) return { kind: 'prop', property: c.property, op: c.op || 'equals', value: c.value };
-    return null;
-  }).filter(Boolean);
-}
 
 function pillText(c) {
   if (!c) return '';
@@ -1357,8 +1391,8 @@ class RuleEditorModal extends Modal {
     this.plugin = plugin;
     this.rule = rule;
     this.onDone = onDone;
-    this.when = pillConds(rule);
-    this.block = pillBlockers(rule);
+    this.when = condsOf(rule);
+    this.block = blockersOf(rule);
     this.match = String(rule.match || 'all').toLowerCase() === 'any' ? 'any' : 'all';
     this.folder = rule.folder || '';
     this.settle = rule.settle === undefined ? '' : String(rule.settle);
@@ -1439,10 +1473,7 @@ class RuleEditorModal extends Modal {
         }
       }))
       .addButton((b) => b.setButtonText('Clear rule').setWarning().onClick(async () => {
-        this.when = [];
-        this.block = [];
-        this.folder = '';
-        await this.commit();
+        await this.clear();
         this.close();
       }))
       .addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
@@ -1516,18 +1547,37 @@ class RuleEditorModal extends Modal {
     return rule;
   }
 
+  /**
+   * Empty this rule in place. Separate from commit(): clearing must not be blocked by
+   * the form's validation (an empty rule is a state the list already has — the "+"
+   * button creates one), and it used to throw "Choose a destination folder." with
+   * nothing catching it, so the button did nothing.
+   */
+  async clear() {
+    for (const key of RULE_FIELDS) delete this.rule[key];
+    this.rule.folder = '';
+    await this.plugin.saveSettings();
+    if (this.onDone) this.onDone();
+  }
+
   async commit() {
     const next = this.toRule();
     if (!next.folder) throw new Error('Choose a destination folder.');
     if (!next.when || !next.when.length) throw new Error('Add at least one condition.');
     for (const c of [...(next.when || []), ...(next.block || [])]) {
       if (c.kind === 'prop' && !c.property) throw new Error('A property condition needs a key.');
+      if (c.kind === 'tag' && !String(c.value === undefined ? '' : c.value).trim()) {
+        throw new Error('A tag condition needs a tag.');
+      }
       if (c.kind === 'pattern') {
         try { new RegExp(c.value || ''); } catch (e) { throw new Error('Bad regular expression: ' + e.message); }
       }
     }
     applyRuleShape(next);
-    for (const key of Object.keys(this.rule)) delete this.rule[key];
+    // Replace only the fields this sheet owns. A field it does not know about — an
+    // `enabled: false` from a hand-edited data.json, say — survives the edit; wiping
+    // every key silently re-enabled rules.
+    for (const key of RULE_FIELDS) delete this.rule[key];
     Object.assign(this.rule, next);
     await this.plugin.saveSettings();
     if (this.onDone) this.onDone();
@@ -1779,10 +1829,10 @@ class ConditionModal extends Modal {
 // Test seam: `_engine` is the pure rule engine, `_ui` the dialogs and helpers.
 // (README documents `_engine`; the UI seam is used by the real-Obsidian suite.)
 AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEditorModal,
-  PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, pillConds, pillBlockers, pillText,
+  PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, condsOf, blockersOf, toPill, pillText,
   collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, settleWaitMs, checkCondition, ruleMatches, firstMatch, eqValues,
-  whenOf, ruleConditions, applyRuleShape, trimSlashes, destinationOf,
+  whenOf, toPill, ruleConditions, condsOf, blockersOf, applyRuleShape, trimSlashes, destinationOf,
 };
 module.exports = AutoNoteMoverPlugin;

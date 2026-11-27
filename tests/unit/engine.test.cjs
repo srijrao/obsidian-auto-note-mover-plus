@@ -98,6 +98,8 @@ test('property operators: text, number, list, presence', () => {
   assert.equal(hit({ property: 'blank', op: 'not_empty' }), false);
   assert.equal(hit({ property: 'gone', op: 'exists' }), false);
   assert.equal(hit({ property: 'gone', op: 'missing' }), true);
+  assert.deepEqual(E.checkCondition({ property: 'status', op: 'missing' }, ctx), [false, ''],
+    'a present property is not missing, and is not an unknown operator');
 });
 
 test('date operators: before/after/on, durations, weekday, month', () => {
@@ -184,7 +186,147 @@ test('firstMatch is order-sensitive and stops at the first hit', () => {
   assert.equal(E.firstMatch([], ctx), null);
 });
 
-/* ------------------------------------------------------ folders / paths */
+/* ------------------------------------------------- condition shapes */
+
+const U = Plugin._ui;
+
+test('condsOf reads every stored shape as pills, and whenOf maps it back', () => {
+  const cases = [
+    [{ folder: 'A', when: [{ kind: 'tag', value: '#a' }] }, [{ kind: 'tag', value: '#a' }]],
+    [{ folder: 'A', conditions: [{ tag: '#a' }] }, [{ kind: 'tag', value: '#a' }]],
+    [{ folder: 'A', tag: '#a' }, [{ kind: 'tag', value: '#a' }]],
+    [{ folder: 'A', pattern: '^x' }, [{ kind: 'pattern', value: '^x' }]],
+    [{ folder: 'A', property: 'due', op: 'older_than', value: '14d' }, [{ kind: 'prop', property: 'due', op: 'older_than', value: '14d' }]],
+    [{ folder: 'A', when: [{ property: 'due', value: 'x' }] }, [{ kind: 'prop', property: 'due', op: 'equals', value: 'x' }]],
+  ];
+  for (const [rule, want] of cases) {
+    assert.deepEqual(E.condsOf(rule), want, JSON.stringify(rule));
+    // The two mappers are inverses: a pill that goes through the matcher's shape and
+    // back is the same pill.
+    for (const pill of want) assert.deepEqual(E.toPill(E.whenOf(pill)), pill);
+  }
+  assert.deepEqual(E.condsOf({ folder: 'A' }), []);
+  assert.deepEqual(E.condsOf({ folder: 'A', when: [{ nope: 1 }] }), [], 'junk is dropped, not rendered');
+  assert.deepEqual(E.blockersOf({ folder: 'A', block: [{ tag: '#no' }] }), [{ kind: 'tag', value: '#no' }]);
+  assert.deepEqual(E.blockersOf({ folder: 'A' }), []);
+});
+
+test('ruleLabel says the same thing for every shape of the same rule', () => {
+  const { app } = makeApp({});
+  const p = makePlugin(app, {});
+  const one = [{ folder: 'A', tag: '#a' }, { folder: 'A', when: [{ kind: 'tag', value: '#a' }] }, { folder: 'A', conditions: [{ tag: '#a' }] }];
+  for (const rule of one) assert.equal(p.ruleLabel(rule), 'tag #a');
+  assert.equal(p.ruleLabel({ folder: 'A', when: [{ kind: 'tag', value: '#a' }, { kind: 'pattern', value: '^x' }] }), 'tag #a AND name ~ /^x/');
+  assert.equal(p.ruleLabel({ folder: 'A', when: [{ kind: 'tag', value: '#a' }, { kind: 'tag', value: '#b' }], match: 'any' }), 'tag #a OR tag #b');
+  assert.equal(p.ruleLabel({ folder: 'A', property: 'due', op: 'older_than', value: '14d' }), 'due older_than "14d"');
+  assert.equal(p.ruleLabel({ folder: 'A', tag: '#a', block: [{ tag: '#no' }] }), 'tag #a · unless tag #no');
+  assert.equal(p.ruleLabel({ folder: 'A' }), '(no trigger)');
+});
+
+test('a list-shaped rule is not editable through the flat tag field', () => {
+  // The flat inputs can only write `tag`/`pattern`, which the matcher ignores when a
+  // `when` list is present: the field would look edited and do nothing.
+  const { app } = makeApp({});
+  const tab = new U.AnmSettingTab(app, makePlugin(app, {}));
+  assert.equal(tab.hasCondition({ folder: 'A', when: [{ kind: 'tag', value: '#a' }] }), true);
+  assert.equal(tab.hasCondition({ folder: 'A', conditions: [{ tag: '#a' }] }), true);
+  assert.equal(tab.hasCondition({ folder: 'A', property: 'due', value: 'x' }), true);
+  assert.equal(tab.hasCondition({ folder: 'A', tag: '#a' }), false, 'a plain tag rule stays editable there');
+  assert.equal(tab.hasCondition({ folder: 'A', pattern: '^x' }), false);
+});
+
+test('saving a rule in the sheet keeps fields the sheet does not own', async () => {
+  const { app } = makeApp({});
+  const p = makePlugin(app, {});
+  const rule = { folder: 'Archive', tag: '#alpha', enabled: false };
+  const m = new U.RuleEditorModal(app, p, rule, null);
+  m.folder = 'Archive';
+  m.when = [{ kind: 'tag', value: '#alpha' }];
+  m.block = [];
+  m.match = 'all';
+  m.settle = '';
+  await m.commit();
+  assert.equal(rule.enabled, false, 'enabled:false survives an edit');
+  assert.equal(rule.tag, '#alpha');
+  assert.equal(rule.when, undefined, 'one condition is still saved flat');
+});
+
+test('saving a rule refuses an empty tag and a keyless property', async () => {
+  const { app } = makeApp({});
+  const p = makePlugin(app, {});
+  const base = () => {
+    const m = new U.RuleEditorModal(app, p, { folder: 'A' }, null);
+    m.folder = 'A'; m.block = []; m.match = 'all'; m.settle = '';
+    return m;
+  };
+  const blankTag = base(); blankTag.when = [{ kind: 'tag', value: '   ' }];
+  await assert.rejects(() => blankTag.commit(), /needs a tag/);
+  const noKey = base(); noKey.when = [{ kind: 'prop', property: '', op: 'equals', value: 'x' }];
+  await assert.rejects(() => noKey.commit(), /needs a key/);
+  const badRe = base(); badRe.when = [{ kind: 'pattern', value: '(' }];
+  await assert.rejects(() => badRe.commit(), /Bad regular expression/);
+  const noFolder = base(); noFolder.folder = '';
+  await assert.rejects(() => noFolder.commit(), /destination folder/);
+});
+
+test('an unknown condition shape is left alone, not emptied', () => {
+  const rule = { folder: 'A', when: [{ kinda: 'wat' }] };
+  E.applyRuleShape(rule);
+  assert.deepEqual(rule, { folder: 'A', when: [{ kinda: 'wat' }] });
+
+  const kinded = { folder: 'A', when: [{ kind: 'date', value: 'x' }] };
+  E.applyRuleShape(kinded);
+  assert.deepEqual(kinded, { folder: 'A', when: [{ kind: 'date', value: 'x' }] },
+    'a kind this build does not know is not writable flat, so the list stays');
+});
+
+test('a condition field this build does not know survives a save', async () => {
+  const { app } = makeApp({});
+  const p = makePlugin(app, {});
+  const rule = { folder: 'A', when: [{ kind: 'tag', value: '#a', from: 'v1.2' }, { kind: 'tag', value: '#b' }] };
+  const m = new U.RuleEditorModal(app, p, rule, null);
+  m.folder = 'A';
+  m.block = [];
+  m.match = 'all';
+  m.settle = '';
+  await m.commit();
+  assert.deepEqual(rule.when[0], { kind: 'tag', value: '#a', from: 'v1.2' });
+});
+
+test('clear() empties a rule without the form validation blocking it', async () => {
+  const { app } = makeApp({});
+  const p = makePlugin(app, {});
+  const rule = { folder: 'Archive', tag: '#a', enabled: false };
+  const m = new U.RuleEditorModal(app, p, rule, null);
+  // The old Clear button set folder='' and ran commit(), which throws on an empty
+  // folder with nothing catching it: the button did nothing at all.
+  m.folder = '';
+  await assert.rejects(() => m.commit(), /destination folder/);
+  await m.clear();
+  assert.deepEqual(rule, { folder: '', enabled: false });
+});
+
+test('hasCondition does not block a flat rule that also has a blocker', () => {
+  // A flat tag plus a blocker is a rule the matcher honours, and the flat inputs are
+  // its only editor: the guard must let it through (it used to say "or a condition").
+  const { app } = makeApp({});
+  const tab = new U.AnmSettingTab(app, makePlugin(app, {}));
+  const rule = { folder: 'A', tag: '#everyone', block: [{ tag: '#no' }] };
+  assert.equal(tab.hasCondition(rule), false);
+  assert.equal(E.ruleMatches(rule, ctxOf({ tags: ['#everyone'] })), true);
+  assert.equal(E.ruleMatches(rule, ctxOf({ tags: ['#everyone', '#no'] })), false);
+});
+
+test('missing: a null value counts as absent, an empty string does not', () => {
+  // Documented asymmetry, not a preference: frontmatter `key:` parses to null, which
+  // valuesFor() reports as "no such value", while `key: ""` is a present empty value.
+  const nullVal = ctxOf({ frontmatter: { key: null } });
+  const emptyStr = ctxOf({ frontmatter: { key: '' } });
+  assert.equal(E.checkCondition({ property: 'key', op: 'missing' }, nullVal)[0], true);
+  assert.equal(E.checkCondition({ property: 'key', op: 'missing' }, emptyStr)[0], false);
+});
+
+/* -------------------------------------------------- decide / moveNow */
 
 test('a folder is read one way everywhere: no leading or trailing slashes', () => {
   assert.equal(E.trimSlashes('Archive/2025'), 'Archive/2025');
