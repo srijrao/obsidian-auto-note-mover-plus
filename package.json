@@ -4,7 +4,7 @@
   "private": true,
   "description": "Auto Note Mover Plus \u2014 plain-JS Obsidian plugin (no build step, no dependencies).",
   "scripts": {
-    "build": "node --check main.js && node scripts/check-release.mjs",
+    "build": "node --check main.js && node scripts/check-release.mjs && node scripts/check-architecture.mjs",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --test tests/unit",
     "test:e2e": "node tests/e2e/suggest-layering.e2e.mjs && node tests/e2e/auto-mode.e2e.mjs"
