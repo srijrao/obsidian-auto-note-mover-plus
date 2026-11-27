@@ -1,0 +1,268 @@
+/*
+ * Behavior baseline for the rule engine and the plugin's decision/move paths.
+ *
+ * Runs in plain node (`node --test tests/unit`), no Obsidian, no Xvfb: main.js is
+ * loaded with `obsidian` stubbed, and the plugin object is driven directly through
+ * decide()/moveNow(). These are the checks a refactor of the engine has to keep green;
+ * the real-Obsidian e2e suite stays the check for the UI.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { loadPlugin } = require('../lib/load-plugin.cjs');
+const { makeApp } = require('../lib/fake-app.cjs');
+
+const Plugin = loadPlugin();
+const E = Plugin._engine;
+
+function makePlugin(app, settings) {
+  const p = new Plugin(app, {});
+  p.settings = Object.assign({
+    trigger_auto_manual: 'Automatic',
+    use_regex_to_check_for_tags: false,
+    statusBar_trigger_indicator: false,
+    folder_tag_pattern: [],
+    use_regex_to_check_for_excluded_folder: false,
+    excluded_folder: [],
+    settle_ms: 2000,
+  }, settings);
+  p.pending = new Map();
+  return p;
+}
+
+const ctxOf = (over = {}) => Object.assign({
+  frontmatter: {}, tags: [], basename: 'note', folder: 'Inbox', path: 'Inbox/note.md',
+  now: Date.UTC(2026, 10, 27, 12, 0, 0), stat: {},
+}, over);
+
+/* ---------------------------------------------------------------- dates */
+
+test('dates: ISO date, ISO instant with offset, junk', () => {
+  assert.equal(E.parseDateMs('2026-11-17'), new Date(2026, 10, 17).getTime());
+  assert.equal(E.parseDateMs('2026-11-18T04:00:00Z'), Date.UTC(2026, 10, 18, 4));
+  assert.equal(E.parseDateMs('2026-11-17T22:30:00-06:00'), Date.UTC(2026, 10, 18, 4, 30));
+  assert.equal(E.parseDateMs('not a date'), null);
+  assert.equal(E.parseDateMs(1700000000000), null, 'bare numbers are values, not dates');
+});
+
+test('durations: units, bare number is seconds here, junk is null', () => {
+  assert.equal(E.parseDurationMs('14d'), 14 * 86400000);
+  assert.equal(E.parseDurationMs('2w'), 14 * 86400000);
+  assert.equal(E.parseDurationMs('90m'), 90 * 60000);
+  assert.equal(E.parseDurationMs(5), 5000);
+  assert.equal(E.parseDurationMs('nope'), null);
+});
+
+test('settle delay is read as milliseconds, never as seconds', () => {
+  assert.equal(E.settleWaitMs(2000), 2000);
+  assert.equal(E.settleWaitMs('2000'), 2000);
+  assert.equal(E.settleWaitMs('3s'), 3000);
+  assert.equal(E.settleWaitMs('1min'), 60000);
+  assert.equal(E.settleWaitMs(undefined), 2000);
+  assert.equal(E.settleWaitMs(-5), 0);
+});
+
+/* ----------------------------------------------------------- conditions */
+
+test('tag condition is exact equality on the #tag form', () => {
+  const ctx = ctxOf({ tags: ['#alpha', '#alpha/beta'] });
+  assert.deepEqual(E.checkCondition({ tag: 'alpha' }, ctx), [true, '']);
+  assert.deepEqual(E.checkCondition({ tag: '#alpha' }, ctx), [true, '']);
+  assert.deepEqual(E.checkCondition({ tag: 'alp' }, ctx), [false, '']);
+  assert.deepEqual(E.checkCondition({ tag: 'alpha/beta' }, ctx), [true, '']);
+  assert.deepEqual(E.checkCondition({ tag: '' }, ctx), [false, 'empty tag']);
+});
+
+test('pattern condition is a regex against the basename', () => {
+  const ctx = ctxOf({ basename: '2026-11-17 Dalton Chat' });
+  assert.equal(E.checkCondition({ pattern: '^2026-\\d{2}' }, ctx)[0], true);
+  assert.equal(E.checkCondition({ pattern: 'Dalton' }, ctx)[0], true);
+  assert.equal(E.checkCondition({ pattern: '(' }, ctx)[1], 'bad pattern: Invalid regular expression: /(/: Unterminated group');
+});
+
+test('property operators: text, number, list, presence', () => {
+  const ctx = ctxOf({ frontmatter: { status: 'Done', n: 5, tags: ['a', 'b'], blank: '' } });
+  const hit = (cond) => E.checkCondition(cond, ctx)[0];
+  assert.equal(hit({ property: 'status', op: 'equals', value: 'done' }), true, 'equals is case-insensitive');
+  assert.equal(hit({ property: 'status', op: 'not_equals', value: 'open' }), true);
+  assert.equal(hit({ property: 'status', op: 'contains', value: 'on' }), true);
+  assert.equal(hit({ property: 'status', op: 'starts_with', value: 'DO' }), true);
+  assert.equal(hit({ property: 'n', op: 'gt', value: 4 }), true);
+  assert.equal(hit({ property: 'n', op: 'between', value: [4, 6] }), true);
+  assert.equal(hit({ property: 'n', op: 'between', value: [6, 9] }), false);
+  assert.equal(hit({ property: 'tags', op: 'in', value: ['x', 'a'] }), true);
+  assert.equal(hit({ property: 'tags', op: 'not_in', value: ['x'] }), true);
+  assert.equal(hit({ property: 'status', op: 'regex', value: '^d.ne$' }), true);
+  assert.equal(hit({ property: 'status', op: 'exists' }), true);
+  assert.equal(hit({ property: 'blank', op: 'empty' }), true);
+  assert.equal(hit({ property: 'blank', op: 'not_empty' }), false);
+  assert.equal(hit({ property: 'gone', op: 'exists' }), false);
+  assert.equal(hit({ property: 'gone', op: 'missing' }), true);
+});
+
+test('date operators: before/after/on, durations, weekday, month', () => {
+  const ctx = ctxOf({ frontmatter: { due: '2026-11-01', when: '2026-11-27' } });
+  const hit = (cond) => E.checkCondition(cond, ctx)[0];
+  assert.equal(hit({ property: 'due', op: 'before', value: '2026-11-10' }), true);
+  assert.equal(hit({ property: 'due', op: 'after', value: '2026-11-10' }), false);
+  assert.equal(hit({ property: 'due', op: 'on', value: '2026-11-01' }), true);
+  assert.equal(hit({ property: 'due', op: 'older_than', value: '14d' }), true);
+  assert.equal(hit({ property: 'when', op: 'newer_than', value: '1d' }), true);
+  assert.equal(hit({ property: 'due', op: 'within', value: '90d' }), true);
+  assert.equal(hit({ property: 'due', op: 'weekday', value: 'sunday' }), true, '2026-11-01 is a Sunday');
+  assert.equal(hit({ property: 'due', op: 'month', value: 'nov' }), true);
+});
+
+test('file.* pseudo-properties read the stat, and are null without it', () => {
+  const mtime = Date.UTC(2026, 10, 20);
+  const ctx = ctxOf({ stat: { mtime, ctime: mtime, size: 42 } });
+  assert.equal(E.checkCondition({ property: 'file.mtime', op: 'older_than', value: '5d' }, ctx)[0], true);
+  assert.equal(E.checkCondition({ property: 'file.age', op: 'gt', value: 3 }, ctx)[0], true);
+  assert.equal(E.checkCondition({ property: 'file.size', op: 'equals', value: 42 }, ctx)[0], true);
+  assert.equal(E.checkCondition({ property: 'file.name', op: 'equals', value: 'note' }, ctx)[0], true);
+  assert.equal(E.checkCondition({ property: 'file.folder', op: 'equals', value: 'Inbox' }, ctx)[0], true);
+  assert.equal(E.checkCondition({ property: 'file.nope', op: 'exists' }, ctx)[0], false);
+});
+
+/* ---------------------------------------------------------------- rules */
+
+test('a rule matches on all conditions by default, any when asked', () => {
+  const ctx = ctxOf({ tags: ['#alpha'], frontmatter: { status: 'done' } });
+  const both = { when: [{ kind: 'tag', value: 'alpha' }, { kind: 'prop', property: 'status', op: 'equals', value: 'done' }] };
+  assert.equal(E.ruleMatches(both, ctx), true);
+  assert.equal(E.ruleMatches({ ...both, match: 'any' }, ctx), true);
+  assert.equal(E.ruleMatches({ ...both, when: [...both.when, { kind: 'tag', value: 'nope' }] }, ctx), false);
+  assert.equal(E.ruleMatches({ ...both, when: [...both.when, { kind: 'tag', value: 'nope' }], match: 'any' }, ctx), true);
+});
+
+test('a blocker vetoes, and a disabled rule never matches', () => {
+  const ctx = ctxOf({ tags: ['#alpha'], frontmatter: { pinned: 'true' } });
+  const rule = { when: [{ kind: 'tag', value: 'alpha' }], block: [{ kind: 'prop', property: 'pinned', op: 'equals', value: true }] };
+  assert.equal(E.ruleMatches(rule, ctx), false);
+  assert.equal(E.ruleMatches({ ...rule, block: [] }, ctx), true);
+  assert.equal(E.ruleMatches({ ...rule, block: [], enabled: false }, ctx), false);
+});
+
+test('all five stored rule shapes read through ruleConditions', () => {
+  const shapes = {
+    'when (sheet)': [{ folder: 'A', when: [{ kind: 'tag', value: 'alpha' }] }, [{ tag: 'alpha' }]],
+    'conditions (v1)': [{ folder: 'A', conditions: [{ tag: 'alpha' }] }, [{ tag: 'alpha' }]],
+    'flat property': [{ folder: 'A', property: 'status', op: 'equals', value: 'done' }, [{ property: 'status', op: 'equals', value: 'done' }]],
+    'flat pattern': [{ folder: 'A', pattern: '^ref' }, [{ pattern: '^ref' }]],
+    'flat tag': [{ folder: 'A', tag: '#alpha' }, [{ tag: '#alpha' }]],
+  };
+  for (const [name, [rule, want]] of Object.entries(shapes)) {
+    assert.deepEqual(E.ruleConditions(rule), want, name);
+  }
+  assert.deepEqual(E.ruleConditions({ folder: 'A' }), [], 'no trigger at all');
+});
+
+test('applyRuleShape collapses one condition to the flat shape and keeps the rest', () => {
+  const one = { folder: 'A', when: [{ kind: 'tag', value: '#alpha' }] };
+  E.applyRuleShape(one);
+  assert.deepEqual(one, { folder: 'A', tag: '#alpha' });
+
+  const many = { folder: 'A', when: [{ kind: 'tag', value: '#a' }, { kind: 'tag', value: '#b' }] };
+  E.applyRuleShape(many);
+  assert.equal(many.when.length, 2, 'two conditions stay a list');
+
+  const blocked = { folder: 'A', when: [{ kind: 'tag', value: '#a' }], block: [{ kind: 'tag', value: '#no' }] };
+  E.applyRuleShape(blocked);
+  assert.equal(blocked.when.length, 1, 'a blocker keeps the list shape');
+
+  const any = { folder: 'A', when: [{ kind: 'tag', value: '#a' }], match: 'any' };
+  E.applyRuleShape(any);
+  assert.equal(any.when.length, 1, 'match:any keeps the list shape');
+});
+
+test('firstMatch is order-sensitive and stops at the first hit', () => {
+  const ctx = ctxOf({ tags: ['#alpha'] });
+  const a = { folder: 'A', tag: '#alpha' };
+  const b = { folder: 'B', tag: '#alpha' };
+  assert.equal(E.firstMatch([a, b], ctx), a);
+  assert.equal(E.firstMatch([b, a], ctx), b);
+  assert.equal(E.firstMatch([], ctx), null);
+});
+
+/* -------------------------------------------------- decide / moveNow */
+
+function decideOn(files, caches, settings, filePath, folders = []) {
+  const { app, created, moves } = makeApp({ files, folders, caches });
+  const p = makePlugin(app, settings);
+  const file = app.vault.getAbstractFileByPath(filePath);
+  return { p, file, decision: p.decide(file), created, moves, app };
+}
+
+test('decide: the first matching rule names the destination folder', () => {
+  const { decision } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { frontmatter: { status: 'done' } } },
+    { folder_tag_pattern: [{ folder: 'Archive', property: 'status', value: 'done' }] }, 'Inbox/a.md');
+  assert.equal(decision.row.note, 'Inbox/a.md');
+  assert.equal(decision.row.from, 'Inbox');
+  assert.equal(decision.row.to, 'Archive');
+});
+
+test('decide: slashes around a rule folder are ignored', () => {
+  const { decision } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#x': 1 } } },
+    { folder_tag_pattern: [{ folder: '/Archive/2025/', tag: '#x' }] }, 'Inbox/a.md');
+  assert.equal(decision.row.to, 'Archive/2025');
+});
+
+test('decide: a note already in place, a collision, no rule, no metadata', () => {
+  const settings = { folder_tag_pattern: [{ folder: 'Archive', tag: '#alpha' }] };
+  assert.equal(decideOn(['Archive/a.md'], { 'Archive/a.md': { tags: { '#alpha': 1 } } }, settings, 'Archive/a.md').decision.reason, 'already in place');
+  assert.equal(decideOn(['Inbox/a.md', 'Archive/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } }, 'Archive/a.md': {} }, settings, 'Inbox/a.md').decision.reason, 'name collision in Archive');
+  assert.equal(decideOn(['Inbox/a.md'], { 'Inbox/a.md': { frontmatter: {} } }, settings, 'Inbox/a.md').decision.reason, 'no rule matched');
+  assert.equal(decideOn(['Inbox/a.md'], {}, settings, 'Inbox/a.md').decision.reason, 'no metadata yet');
+});
+
+test('decide: excluded folders and AutoNoteMover: disable', () => {
+  const rule = { folder_tag_pattern: [{ folder: 'Archive', tag: '#alpha' }] };
+  assert.equal(decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
+    { ...rule, excluded_folder: [{ folder: 'Inbox' }] }, 'Inbox/a.md').decision.reason, 'excluded folder or AutoNoteMover: disable');
+  assert.equal(decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
+    { ...rule, excluded_folder: ['/Inbox/'] }, 'Inbox/a.md').decision.reason, 'excluded folder or AutoNoteMover: disable', 'bare string entry, slashes trimmed');
+  assert.equal(decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 }, frontmatter: { AutoNoteMover: 'disable' } } },
+    rule, 'Inbox/a.md').decision.reason, 'excluded folder or AutoNoteMover: disable');
+  assert.equal(decideOn(['Inbox/a.md'], { 'Inbox/a.md': { tags: { '#alpha': 1 } } },
+    { ...rule, excluded_folder: [{ folder: '^Arch.*' }], use_regex_to_check_for_excluded_folder: true }, 'Inbox/a.md').decision.row.to, 'Archive');
+});
+
+test('moveNow: creates the folder when missing and moves to the named path', async () => {
+  const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { frontmatter: { status: 'done' } } },
+    { folder_tag_pattern: [{ folder: 'Archive/2025', property: 'status', value: 'done' }] }, 'Inbox/a.md');
+  const row = await p.moveNow(file, 'cmd', false);
+  assert.equal(row.to, 'Archive/2025');
+  assert.deepEqual(created, ['Archive/2025']);
+  assert.deepEqual(moves, [{ from: 'Inbox/a.md', to: 'Archive/2025/a.md' }]);
+});
+
+test('moveNow: root destination, no folder is created', async () => {
+  const { p, file, created, moves } = decideOn(['Inbox/a.md'], { 'Inbox/a.md': { frontmatter: {} } },
+    { folder_tag_pattern: [{ folder: '', tag: '' }, { folder: '', property: 'file.folder', op: 'equals', value: 'Inbox' }] }, 'Inbox/a.md');
+  const row = await p.moveNow(file, 'cmd', false);
+  assert.equal(row.to, '(root)');
+  assert.deepEqual(created, []);
+  assert.deepEqual(moves, [{ from: 'Inbox/a.md', to: 'a.md' }]);
+});
+
+test('plan: every note is decided, skips are counted by reason', () => {
+  const { app } = makeApp({
+    files: ['Inbox/a.md', 'Archive/b.md', 'Inbox/c.md'],
+    caches: { 'Inbox/a.md': { tags: { '#alpha': 1 } }, 'Archive/b.md': { tags: { '#alpha': 1 } }, 'Inbox/c.md': { frontmatter: {} } },
+  });
+  const p = makePlugin(app, { folder_tag_pattern: [{ folder: 'Archive', tag: '#alpha' }] });
+  const { rows, skipped } = p.plan();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].note, 'Inbox/a.md');
+  assert.equal(skipped['already in place'], 1);
+  assert.equal(skipped['no rule matched'], 1);
+});
+
+test('countMatches counts the notes one rule would claim', () => {
+  const { app } = makeApp({
+    files: ['Inbox/a.md', 'Inbox/b.md', 'Inbox/c.md'],
+    caches: { 'Inbox/a.md': { tags: { '#alpha': 1 } }, 'Inbox/b.md': { tags: { '#alpha': 1 } }, 'Inbox/c.md': {} },
+  });
+  const p = makePlugin(app, {});
+  assert.equal(p.countMatches({ tag: '#alpha' }), 2);
+});

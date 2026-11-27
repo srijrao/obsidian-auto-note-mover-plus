@@ -1755,10 +1755,11 @@ class ConditionModal extends Modal {
   onClose() { closeSuggest(); this.contentEl.empty(); }
 }
 
-// Test seam: the settings tab and condition editor are exercised headlessly.
+// Test seam: `_engine` is the pure rule engine, `_ui` the dialogs and helpers.
+// (README documents `_engine`; the UI seam is used by the real-Obsidian suite.)
 AutoNoteMoverPlugin._ui = { AnmSettingTab, ConditionModal, PreviewModal, RuleEditorModal,
   PropertyEditorModal, attachSuggest, closeSuggest, keepScroll, scrollHost, arrayMove, pillConds, pillBlockers, pillText,
-  ruleConditions, applyRuleShape, collectFrontmatter, inferKeyType, opsForType };
+  collectFrontmatter, inferKeyType, opsForType };
 AutoNoteMoverPlugin._engine = {
   OPS, parseDateMs, parseDurationMs, parseWhenMs, settleWaitMs, checkCondition, ruleMatches, firstMatch, eqValues,
   whenOf, ruleConditions, applyRuleShape,
