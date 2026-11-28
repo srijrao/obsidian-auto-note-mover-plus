@@ -167,7 +167,7 @@ a popout window and once in the main window. It fails if a folder/tag list opens
 different window from its field, is not the topmost element where it is drawn, opens by
 itself when a dialog opens, lets a click fall through to a button beneath it, or is left
 behind after a dialog re-renders or closes. Needs `Xvfb` and an Obsidian binary
-(`OBSIDIAN_BIN`); no npm dependencies.
+(`OBSIDIAN_BIN`, or `obsidian` on `PATH`); no npm dependencies.
 
 ## Credits and license
 

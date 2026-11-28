@@ -13,8 +13,17 @@ import { connect, sleep } from '../lib/cdp.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 const SRC = process.env.PLUGIN_SRC || REPO;
-const OBSIDIAN_BIN = process.env.OBSIDIAN_BIN
-  || '/root/workspace/jev-gui-sandbox/obsidian_app/squashfs-root/obsidian';
+const OBSIDIAN_BIN = resolveObsidian();
+function resolveObsidian() {
+  // OBSIDIAN_BIN wins; otherwise an `obsidian` on PATH; otherwise stop with a clear message.
+  if (process.env.OBSIDIAN_BIN) return process.env.OBSIDIAN_BIN;
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    const candidate = path.join(dir, 'obsidian');
+    if (dir && fs.existsSync(candidate)) return candidate;
+  }
+  console.error('Obsidian not found: set OBSIDIAN_BIN to the Obsidian executable (e.g. an extracted AppImage).');
+  process.exit(2);
+}
 const PORT = Number(process.env.CDP_PORT || 9400 + Math.floor(Math.random() * 400));
 const DISPLAY_NUM = 90 + Math.floor(Math.random() * 9);
 
