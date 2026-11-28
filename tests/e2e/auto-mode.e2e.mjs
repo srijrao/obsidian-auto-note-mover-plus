@@ -108,6 +108,16 @@ check(await waitFor('Alpha/type-me.md', 10000), 'typing a matching tag in the ed
 
 fs.writeFileSync(path.join(vault, 'Inbox', 'disk-me.md'), '#alpha\n# disk me\n');
 check(await waitFor('Alpha/disk-me.md', 10000), 'a change written to disk (sync) moves the note');
+
+// Tags only in YAML frontmatter (no tag in the body): matched like upstream, via getAllTags.
+await main.evaluate(`(async () => {
+  await app.vault.create('Inbox/yaml-list.md', '---\\ntags:\\n  - alpha\\n---\\n# yaml list\\n');
+  await app.vault.create('Inbox/yaml-inline.md', '---\\ntags: [beta, alpha]\\n---\\n# yaml inline\\n');
+  await app.vault.create('Inbox/yaml-string.md', '---\\ntags: alpha\\n---\\n# yaml string\\n');
+})()`);
+check(await waitFor('Alpha/yaml-list.md', 8000), 'a YAML-only tag (list form) moves the note');
+check(await waitFor('Alpha/yaml-inline.md', 8000), 'a YAML-only tag ([a, b] form) moves the note');
+check(await waitFor('Alpha/yaml-string.md', 8000), 'a YAML-only tag (bare string) moves the note');
 // Exemption keys (1.2.0): both AutoNoteMover: disable and note-mover: disable exempt a note
 await main.evaluate(`(async () => {
   await app.vault.create('Inbox/exempt-note-mover.md', '---\\nnote-mover: disable\\n---\\n\\n#alpha\\n');
