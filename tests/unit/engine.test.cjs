@@ -547,3 +547,29 @@ test('countMatches counts the notes one rule would claim', () => {
   const p = makePlugin(app, {});
   assert.equal(p.countMatches({ tag: '#alpha' }), 2);
 });
+test('use_regex_to_check_for_tags: off = exact tag, on = regex against each tag (upstream semantics)', () => {
+  // Upstream Auto Note Mover: `new RegExp(settingTag)` tested against every tag of the note,
+  // tags carrying their leading '#'. The setting was stored and shown but never read.
+  const files = ['Inbox/a.md'];
+  const meta = { 'Inbox/a.md': { tags: { '#haco/meeting/dalton-chats': 1 } } };
+  const rules = [{ folder: 'Meetings', tag: '^#haco/meeting' }];
+  assert.equal(decideOn(files, meta, { folder_tag_pattern: rules }, 'Inbox/a.md').decision.reason,
+    'no rule matched', 'off: the regex source is compared as a literal tag');
+  const on = decideOn(files, meta, { folder_tag_pattern: rules, use_regex_to_check_for_tags: true }, 'Inbox/a.md');
+  assert.equal(on.decision.row.to, 'Meetings', 'on: ^#haco/meeting matches a nested tag');
+  // An exact tag still works with regex on (it is its own regex), as upstream.
+  const exact = decideOn(files, meta, { folder_tag_pattern: [{ folder: 'D', tag: '#haco/meeting/dalton-chats' }],
+    use_regex_to_check_for_tags: true }, 'Inbox/a.md');
+  assert.equal(exact.decision.row.to, 'D');
+  // Preview counts use the same context, so they follow the setting too.
+  assert.equal(on.p.countMatches(rules[0]), 1);
+  // Engine level: a bad regex is a reported non-match, never a throw.
+  const ctx = ctxOf({ tags: ['#alpha'], tagRegex: true });
+  assert.deepEqual(E.checkCondition({ tag: '(' }, ctx)[0], false);
+  assert.match(E.checkCondition({ tag: '(' }, ctx)[1], /bad tag regex/);
+  assert.equal(E.checkCondition({ tag: 'alp' }, ctx)[0], true, 'unanchored, like upstream');
+  assert.equal(E.checkCondition({ tag: '^#alpha$' }, ctx)[0], true);
+  assert.equal(E.checkCondition({ tag: '^#beta$' }, ctx)[0], false);
+  assert.deepEqual(E.checkCondition({ tag: '  ' }, ctx), [false, 'empty tag']);
+  assert.equal(E.checkCondition({ tag: 'alp' }, ctxOf({ tags: ['#alpha'] }))[0], false, 'off by default');
+});

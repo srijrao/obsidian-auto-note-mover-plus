@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2 — "Use regular expressions to check for tags" works
+
+- **The tag-regex setting is honoured.** It was stored and shown in Settings but the engine
+  always compared tags exactly. With it on, a tag value is a regular expression tested against
+  each of the note's tags (`#` included, unanchored) — Auto Note Mover's original semantics —
+  for every tag condition, in moves, Preview and match counts alike. An invalid regex is a
+  reported non-match, never an error. With it off (the default), nothing changes.
+
 ## 1.2.1 — architecture pass, save no longer drops settings
 
 Merged from an isolated architecture-entropy run (branch `goal/architecture-governance`,
@@ -30,8 +38,8 @@ rounds 1–8) onto 1.2.0; where both fixed the same thing, 1.2.0's product answe
 - **Tests:** `npm run test:unit` = plain-node engine/decide/move suite (`tests/unit`, obsidian
   stubbed) + 1.2.0's `tests/engine.test.mjs`; real-Obsidian suite gains a cancel-transaction
   check.
-- Still open (needs a decision): the `use_regex_to_check_for_tags` setting is stored and shown
-  but the engine never reads it (tags always match exactly).
+- Still open at release (fixed in 1.2.2): the `use_regex_to_check_for_tags` setting was stored
+  and shown but the engine never read it (tags always matched exactly).
 
 ## 1.2.0 — both exemption keys, file.age durations, rule-reorder guard
 

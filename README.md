@@ -127,7 +127,7 @@ status bar shows `[A]` for automatic and `[M]` for manual, matching the original
 | Trigger | Automatic files as you edit; Manual only files on command. |
 | Settle delay (ms) | Quiet period before a changed note is evaluated. A rule's own `settle` overrides it. |
 | Show status bar indicator | The `[A]` / `[M]` marker. |
-| Use regex to check for tags | Treat tag values as regular expressions. |
+| Use regex to check for tags | Treat tag values as regular expressions, tested against each of the note's tags (with the `#`), unanchored — `^#haco/meeting` matches `#haco/meeting/dalton-chats`. Off = exact tag. Applies to every tag condition, classic rows and pills. |
 | Excluded folders | A note whose current folder matches is never moved. |
 | Rules / Excluded folders | Ordered rule list; add, reorder, edit, delete. |
 

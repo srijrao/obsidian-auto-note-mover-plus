@@ -1,6 +1,6 @@
 {
   "name": "obsidian-auto-note-mover-plus",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "Auto Note Mover Plus \u2014 plain-JS Obsidian plugin (no build step, no dependencies).",
   "scripts": {

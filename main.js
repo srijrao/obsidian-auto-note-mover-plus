@@ -194,6 +194,12 @@ function checkCondition(cond, ctx) {
   if (cond.tag !== undefined) {
     const want = String(cond.tag).trim();
     if (!want) return [false, 'empty tag'];
+    // "Use regular expressions to check for tags" (upstream semantics): the tag value is a
+    // regex tested against each of the note's tags, '#' included, unanchored.
+    if (ctx.tagRegex) {
+      try { const re = new RegExp(String(cond.tag)); return [ctx.tags.some((t) => re.test(t)), '']; }
+      catch (e) { return [false, 'bad tag regex: ' + e.message]; }
+    }
     const tagged = want.startsWith('#') ? want : '#' + want;
     return [ctx.tags.includes(tagged), ''];
   }
@@ -564,6 +570,7 @@ class AutoNoteMoverPlugin extends Plugin {
     return {
       frontmatter: cache.frontmatter || {},
       tags: tagsOf(cache),
+      tagRegex: !!this.settings.use_regex_to_check_for_tags, // read by checkCondition's tag branch
       basename: file.basename,
       folder: file.parent && file.parent.path !== '/' ? file.parent.path : '',
       path: file.path,

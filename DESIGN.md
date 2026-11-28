@@ -101,7 +101,7 @@ shown. Rows carry `{note, from, to, rule}` — nothing else.
 Drop-in for an existing Auto Note Mover setup: same data.json keys (`folder_tag_pattern`,
 `excluded_folder`, `trigger_auto_manual`, `statusBar_trigger_indicator`,
 `use_regex_to_check_for_tags`, `use_regex_to_check_for_excluded_folder`), same tag/pattern
-semantics (tag = exact equality, pattern = regex on basename). New fields (`property`,
+semantics (tag = exact equality, or a regex over each tag when `use_regex_to_check_for_tags` — honored since 1.2.2; pattern = regex on basename). New fields (`property`,
 `conditions`, `block`, `settle`, `match`, `rule_ui`) are extensions; single-condition rules
 collapse back to flat on save.
 
